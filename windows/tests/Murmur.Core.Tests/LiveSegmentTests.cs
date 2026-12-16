@@ -277,7 +277,8 @@ public sealed class LiveSegmentTests
                 key, new FakeTranscriber("one", "two", ""), injector, new DictationJournal(path));
 
             key.Press();
-            await WaitUntil(() => injector.Injected.Count == 1, "a phrase typed");
+            // At least one: both phrases may already be typed by the time this looks.
+            await WaitUntil(() => injector.Injected.Count >= 1, "a phrase typed");
             File.Exists(path).ShouldBeTrue("the journal exists while the dictation is in progress");
 
             key.Press();
