@@ -17,7 +17,7 @@ using Murmur.Speech;
 // SendInput path Windows uses for physical keys, and the injection target is a window this
 // process owns, so nothing is typed into the user's other applications.
 //
-// Usage:  Murmur.HardwareCheck [hook|shortcut|audio|inject|model|all]
+// Usage:  Murmur.HardwareCheck [hook|shortcut|instance|audio|inject|model|all]
 
 Console.OutputEncoding = Encoding.UTF8;
 
@@ -26,6 +26,7 @@ var failures = 0;
 
 if (stage is "all" or "hook") failures += HookCheck(ConfiguredKey());
 if (stage is "shortcut") failures += ShortcutCheck();
+if (stage is "instance") failures += InstanceCheck.Run();
 if (stage is "all" or "audio") failures += MicrophoneCheck();
 if (stage is "all" or "inject") failures += InjectionCheck();
 if (stage is "all" or "model") failures += ModelCheck();

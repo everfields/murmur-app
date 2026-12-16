@@ -345,6 +345,18 @@ public sealed class MainWindow : Window
     /// <summary>The level meter. Exposed for headless tests.</summary>
     public VuMeter Meter => _meter;
 
+    /// <summary>Keep the main window available in the tray when its close button is used.</summary>
+    public bool HideOnClose { get; set; }
+
+    /// <inheritdoc />
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        base.OnClosing(e);
+        if (!HideOnClose || e.CloseReason is WindowCloseReason.ApplicationShutdown or WindowCloseReason.OSShutdown) return;
+        e.Cancel = true;
+        Hide();
+    }
+
     /// <inheritdoc />
     protected override void OnClosed(EventArgs e)
     {

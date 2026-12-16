@@ -1,5 +1,18 @@
 namespace Murmur.Abstractions;
 
+/// <summary>Coordinates repeated launches of the desktop app.</summary>
+public interface IAppInstance : IDisposable
+{
+    /// <summary>Only the primary process may create the engine and register shortcuts.</summary>
+    bool IsPrimary { get; }
+
+    /// <summary>Asks the existing process to show its window.</summary>
+    void ActivateExisting();
+
+    /// <summary>Handles launch requests, including one received before the UI was ready.</summary>
+    void ListenForActivation(Action showWindow);
+}
+
 /// <summary>
 /// A block of captured audio: mono, 32-bit float, 16 kHz, samples in [-1, 1].
 /// </summary>

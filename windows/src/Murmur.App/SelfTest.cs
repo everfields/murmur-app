@@ -127,6 +127,9 @@ public static class SelfTest
         var failures = Check("Windows platform assembly loads from the bundle", PlatformFactory.IsAvailable);
         if (!PlatformFactory.IsAvailable) return failures;
 
+        using var instance = PlatformFactory.CreateAppInstance();
+        failures += Check("Windows app instance coordinator constructs", instance is not null);
+
         failures += Check("audio capture constructs", PlatformFactory.CreateAudioCapture() is not null);
         failures += Check("text injector constructs", PlatformFactory.CreateTextInjector() is not null);
         failures += CheckPlatformDependencies();

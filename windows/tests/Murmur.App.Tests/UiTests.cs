@@ -80,6 +80,26 @@ public sealed class MainWindowTests
         window.MinWidth.ShouldBe(720);
         window.MinHeight.ShouldBe(520);
     }
+
+    [AvaloniaFact]
+    public void Closing_to_tray_preserves_a_window_that_can_be_shown_again()
+    {
+        var window = new MainWindow { HideOnClose = true };
+        try
+        {
+            window.Show();
+            window.Close();
+            window.IsVisible.ShouldBeFalse();
+            window.Show();
+            window.IsVisible.ShouldBeTrue();
+            window.RecordLamp.IsLit.ShouldBeFalse();
+        }
+        finally
+        {
+            window.HideOnClose = false;
+            window.Close();
+        }
+    }
 }
 
 /// <summary>The individual pieces of equipment.</summary>

@@ -184,6 +184,11 @@ every app-specific key binding. OFF and the existing hold-to-talk keys remain av
 Changing the selection applies immediately and finishes any recording in progress.
 Existing installs keep their choice; new installs still default to OFF.
 
+Murmur runs once per Windows user/session. Opening its Desktop or Start Menu shortcut
+again restores the existing window, including when it is hidden in the tray. It does
+not load another model or compete with itself for Win + Shift + D. The published
+`--selftest` remains independent and can run while the app is open.
+
 Check registration, repeat suppression, release handling and cleanup on Windows with:
 
 ```powershell
@@ -192,6 +197,10 @@ dotnet run --project tools/Murmur.HardwareCheck -c Release -- shortcut
 
 Close Murmur before this check so it does not own the shortcut. The check uses synthetic
 key events, captures no microphone audio and injects no text.
+
+`dotnet run --project tools/Murmur.HardwareCheck -c Release -- instance` checks duplicate
+launch detection, activation during startup, repeat activation, and recovery after exit
+or abandoned ownership. It uses an isolated instance name and can run while Murmur is open.
 
 ### Desktop and Start Menu shortcuts
 

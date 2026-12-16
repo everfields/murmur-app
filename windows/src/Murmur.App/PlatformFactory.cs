@@ -75,6 +75,9 @@ internal static class PlatformFactory
     public static IAudioCapture? CreateAudioCapture() =>
         Create<IAudioCapture>("WasapiAudioCapture", [null]);
 
+    /// <summary>Coordinates one app instance per Windows user/session, or null off Windows.</summary>
+    public static IAppInstance? CreateAppInstance() => Create<IAppInstance>("WindowsAppInstance", []);
+
     /// <summary>Creates a held-key hook or Win+Shift+D shortcut, or null off Windows.</summary>
     [UnconditionalSuppressMessage(
         "Trimming",
