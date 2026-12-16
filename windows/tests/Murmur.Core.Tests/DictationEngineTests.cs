@@ -26,15 +26,36 @@ public sealed class DictationEngineTests
         params DictionaryEntry[] dictionary) =>
         new(capture, hotkey, transcriber, injector, () => dictionary, new FakeClock());
 
-    /// <summary>Presses, waits for capture to drain, then releases.</summary>
+    /// <summary>Presses, waits for capture to start delivering, then releases and waits for idle.</summary>
+    /// <remarks>
+    /// Bounded by time, not by a count of yields: decoding runs on its own worker, and on a
+    /// loaded CI runner a fixed number of yields can run out before it finishes — the test then
+    /// asserts on a dictation still in progress.
+    /// </remarks>
     private static async Task DictateAsync(FakeHotkeySource hotkey, DictationEngine engine)
     {
         hotkey.Press();
-        for (var i = 0; i < 2000 && engine.State != DictationState.Recording; i++) await Task.Yield();
-        for (var i = 0; i < 20000 && engine.Level == 0; i++) await Task.Yield();
+        await WaitUntil(() => engine.State == DictationState.Recording);
+        // Best effort, as before: the meter may rise and fall between two looks.
+        await WaitUntil(() => engine.Level != 0, required: false, limit: TimeSpan.FromSeconds(2));
 
         hotkey.Release();
-        for (var i = 0; i < 20000 && engine.State != DictationState.Idle; i++) await Task.Yield();
+        await WaitUntil(() => engine.State == DictationState.Idle);
+    }
+
+    private static async Task WaitUntil(Func<bool> condition, bool required = true, TimeSpan? limit = null)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (!condition())
+        {
+            if (clock.Elapsed > (limit ?? TimeSpan.FromSeconds(10)))
+            {
+                if (required) throw new TimeoutException("the engine did not reach the expected state");
+                return;
+            }
+
+            await Task.Yield();
+        }
     }
 
     /// <summary>
@@ -113,9 +134,9 @@ public sealed class DictationEngineTests
             FakeAudioCapture.Silence(0.5), hotkey, new FakeTranscriber(""), injector);
 
         hotkey.Press();
-        for (var i = 0; i < 2000 && engine.State != DictationState.Recording; i++) await Task.Yield();
+        await WaitUntil(() => engine.State == DictationState.Recording);
         hotkey.Release();
-        for (var i = 0; i < 20000 && engine.State != DictationState.Idle; i++) await Task.Yield();
+        await WaitUntil(() => engine.State == DictationState.Idle);
 
         injector.Injected.ShouldBeEmpty();
     }
