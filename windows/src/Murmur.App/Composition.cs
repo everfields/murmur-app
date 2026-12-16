@@ -82,11 +82,31 @@ public sealed class Composition : IAsyncDisposable
                 ? new ParakeetTranscriber(modelDirectory)
                 : new UnavailableTranscriber();
 
+            // Before the engine exists, so a dictation that died with the last process is in
+            // the history by the time the window opens — and before this run's first phrase
+            // could overwrite its journal.
+            var journal = new DictationJournal(DictationJournal.DefaultPath);
+            try
+            {
+                if (DictationJournal.RecoverInto(journal, transcripts, settings.Data.KeepHistory) is { } recovered)
+                {
+                    Trace($"journal: recovered an unfinished dictation of {recovered.Text.Length} chars into the history");
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Trace($"journal: recovery FAILED {e.GetType().Name}: {e.Message}");
+            }
+
             engine = new DictationEngine(
                 capture!, hotkey!, transcriber, injector!,
                 () => dictionary.Entries,
                 clock: null,
-                trace: Trace);
+                trace: Trace,
+                journal: journal)
+            {
+                LiveTyping = settings.Data.LiveTyping,
+            };
 
             // Warm the model now rather than on the first keypress: loading Parakeet takes
             // 7-10 seconds, and charging that to the user's first dictation reads as a hang.
@@ -125,6 +145,9 @@ public sealed class Composition : IAsyncDisposable
 
     private void OnSettingsChanged(object? sender, EventArgs e)
     {
+        // Read by the engine when a recording starts, so a change never splits one dictation.
+        if (Engine is not null) Engine.LiveTyping = Settings.Data.LiveTyping;
+
         var selected = (Settings.Data.PushToTalkKey, Settings.Data.UseToggleShortcut);
         if (_hotkeySettings == selected || Engine is null) return;
         _hotkeySettings = selected;

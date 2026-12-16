@@ -74,8 +74,18 @@ public static class SelfTest
             settings.Update(settings.Data with { PushToTalkKey = 0x7C });
             var settingsOk = new AppSettings(Path.Combine(directory, "settings.json")).Data.PushToTalkKey == 0x7C;
 
+            // The crash journal parses its own lines back with JsonDocument; this proves that
+            // path survives single-file publishing, accents and an embedded newline included.
+            var journalPath = Path.Combine(directory, "dictation.journal");
+            var journal = new DictationJournal(journalPath);
+            journal.Append(DateTimeOffset.UtcNow, "¿Qué tal?");
+            journal.Append(DateTimeOffset.UtcNow, "\nAndújar");
+            var recovered = new DictationJournal(journalPath).Recover();
+            var journalOk = recovered?.Text == "¿Qué tal?\nAndújar" && !File.Exists(journalPath);
+
             return Check("history round-trips through source-generated JSON", ok)
-                 + Check("settings round-trip", settingsOk);
+                 + Check("settings round-trip", settingsOk)
+                 + Check("crash journal recovers an unfinished dictation", journalOk);
         }
         finally
         {

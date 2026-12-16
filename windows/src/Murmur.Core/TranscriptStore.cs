@@ -26,6 +26,13 @@ public sealed record TranscriptRecord
 
     /// <summary>Corrections that fired, if any.</summary>
     public IReadOnlyList<AppliedCorrection>? Corrections { get; init; }
+
+    /// <summary>
+    /// Recovered from the crash journal: a dictation that never finished. <see cref="At"/> is
+    /// then when it started, and the durations are unknown.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Recovered { get; init; }
 }
 
 /// <summary>

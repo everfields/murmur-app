@@ -72,6 +72,24 @@ public sealed class MainWindowTests
     }
 
     [AvaloniaFact]
+    public void Committed_phrases_build_the_running_text_and_a_new_dictation_starts_it_afresh()
+    {
+        var window = new MainWindow();
+        window.Show();
+
+        window.IsLiveTextVisible.ShouldBeFalse("nothing has been dictated");
+
+        window.ShowSegment(new Murmur.Core.CommittedSegment(0, "Hola."));
+        window.ShowSegment(new Murmur.Core.CommittedSegment(1, "¿Qué tal?"));
+
+        window.IsLiveTextVisible.ShouldBeTrue();
+        window.LiveText.ShouldBe("Hola. ¿Qué tal?", "the panel shows exactly what was typed");
+
+        window.ShowSegment(new Murmur.Core.CommittedSegment(0, "Otra."));
+        window.LiveText.ShouldBe("Otra.");
+    }
+
+    [AvaloniaFact]
     public void Window_honours_its_minimum_size()
     {
         var window = new MainWindow();

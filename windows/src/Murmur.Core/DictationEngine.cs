@@ -1,4 +1,5 @@
-using System.Buffers;
+using System.Text;
+using System.Threading.Channels;
 using Murmur.Abstractions;
 using Murmur.Dictionary;
 
@@ -10,10 +11,10 @@ public enum DictationState
     /// <summary>Waiting for the hotkey.</summary>
     Idle,
 
-    /// <summary>The key is held; audio is being captured.</summary>
+    /// <summary>Audio is being captured; finished phrases are decoded and typed meanwhile.</summary>
     Recording,
 
-    /// <summary>The key is released; the utterance is being transcribed.</summary>
+    /// <summary>Recording has stopped; the last phrase is being transcribed and typed.</summary>
     Transcribing,
 }
 
@@ -25,35 +26,50 @@ public sealed record DictationResult(
     string Text,
     IReadOnlyList<AppliedCorrection> Corrections);
 
+/// <summary>One phrase of a dictation in progress, decoded and corrected.</summary>
+/// <param name="Index">Its position among the dictation's non-empty phrases, from 0.</param>
+/// <param name="Text">The corrected text, without the space that separates it from the last one.</param>
+public sealed record CommittedSegment(int Index, string Text);
+
 /// <summary>
-/// The whole dictation flow: hotkey down, capture, hotkey up, transcribe, correct, inject.
+/// The whole dictation flow: start, capture, cut at pauses, transcribe, correct, inject.
 /// </summary>
 /// <remarks>
 /// <para>
 /// Deliberately platform-neutral. It targets plain <c>net10.0</c>, so <c>CA1416</c> turns any
 /// accidental Windows API call in here into a build error. Everything platform-specific
-/// arrives through the four interfaces it is constructed with.
+/// arrives through the interfaces it is constructed with.
+/// </para>
+/// <para>
+/// <b>Live segments.</b> While recording, <see cref="LiveSegmenter"/> cuts the audio at natural
+/// pauses. Each closed segment goes to one sequential decode worker, off the capture path, which
+/// transcribes it with the same offline model, corrects it, journals it and types it — so text
+/// arrives phrase by phrase, at final quality, while the user is still speaking. Stopping
+/// flushes the remaining tail the same way. Typing is append-only: one space before every
+/// phrase after the first, and nothing for a phrase that decoded to nothing.
 /// </para>
 /// <para>
 /// That is what makes the interesting behaviour testable without Windows: hand it fakes and
-/// the entire path — including chunking, the correction pass and the "nothing was said"
+/// the entire path — segmenting, ordering, the correction pass and the "nothing was said"
 /// case — runs on any machine, in milliseconds.
 /// </para>
 /// </remarks>
 public sealed class DictationEngine : IAsyncDisposable
 {
+    /// <summary>How long disposal waits for a phrase being decoded before releasing the model.</summary>
+    private static readonly TimeSpan DisposeGrace = TimeSpan.FromSeconds(10);
+
     private readonly IAudioCapture _capture;
     private IHotkeySource _hotkey;
     private readonly ITranscriber _transcriber;
     private readonly ITextInjector _injector;
     private readonly IClock _clock;
     private readonly Func<IReadOnlyList<DictionaryEntry>> _dictionary;
+    private readonly IDictationJournal? _journal;
     private readonly Action<string>? _trace;
 
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private CancellationTokenSource? _recording;
-    private List<float>? _buffer;
-    private DateTimeOffset _startedAt;
+    private Session? _session;
 
     /// <summary>Current state.</summary>
     public DictationState State { get; private set; } = DictationState.Idle;
@@ -64,8 +80,20 @@ public sealed class DictationEngine : IAsyncDisposable
     /// <summary>Registration failure to display to the user, or null when available.</summary>
     public string? HotkeyError { get; private set; }
 
-    /// <summary>Raised when a dictation completes and produced text.</summary>
+    /// <summary>
+    /// Whether phrases are typed as soon as they are decoded. Off, the whole dictation is typed
+    /// once, at the end, as before live segments existed. Read when a recording starts.
+    /// </summary>
+    public bool LiveTyping { get; set; } = true;
+
+    /// <summary>Raised once per dictation, at the end, with exactly the text that was typed.</summary>
     public event EventHandler<DictationResult>? Completed;
+
+    /// <summary>
+    /// Raised for each non-empty phrase as it is committed, on the decode worker's thread.
+    /// Subscribers that touch UI must marshal to their own thread.
+    /// </summary>
+    public event EventHandler<CommittedSegment>? SegmentCommitted;
 
     /// <summary>Raised whenever <see cref="State"/> or <see cref="Level"/> changes.</summary>
     public event EventHandler? Changed;
@@ -76,20 +104,22 @@ public sealed class DictationEngine : IAsyncDisposable
     /// <param name="transcriber">Speech engine.</param>
     /// <param name="injector">Where finished text goes.</param>
     /// <param name="dictionary">
-    /// Read fresh on every utterance rather than captured once, so edits take effect without
-    /// a restart.
+    /// Read fresh at the start of every dictation rather than captured once, so edits take
+    /// effect without a restart.
     /// </param>
     /// <param name="clock">Time source; defaults to the system clock.</param>
     /// <param name="trace">
     /// Optional diagnostic sink, called with one line per stage of a dictation.
     /// </param>
+    /// <param name="journal">
+    /// Crash journal. Every committed phrase is written here before it is typed; null keeps none.
+    /// </param>
     /// <remarks>
     /// <para>
-    /// <paramref name="trace"/> exists because this class is reached through a fire-and-forget
-    /// <c>_ = EndAsync()</c>, so a dictation can fail — or quietly produce nothing — while every
-    /// visible signal in the UI stays perfectly correct. Without it, the only way to tell "heard
-    /// nothing" from "heard you and decoded nothing" from "decoded and failed to type" is to
-    /// rebuild the app.
+    /// <paramref name="trace"/> exists because this class is reached through fire-and-forget
+    /// calls, so a dictation can fail — or quietly produce nothing — while every visible signal
+    /// in the UI stays perfectly correct. Without it, the only way to tell "heard nothing" from
+    /// "heard you and decoded nothing" from "decoded and failed to type" is to rebuild the app.
     /// </para>
     /// </remarks>
     public DictationEngine(
@@ -99,7 +129,8 @@ public sealed class DictationEngine : IAsyncDisposable
         ITextInjector injector,
         Func<IReadOnlyList<DictionaryEntry>> dictionary,
         IClock? clock = null,
-        Action<string>? trace = null)
+        Action<string>? trace = null,
+        IDictationJournal? journal = null)
     {
         _trace = trace;
         _capture = capture;
@@ -107,6 +138,7 @@ public sealed class DictationEngine : IAsyncDisposable
         _transcriber = transcriber;
         _injector = injector;
         _dictionary = dictionary;
+        _journal = journal;
         _clock = clock ?? SystemClock.Instance;
 
         _hotkey.Pressed += OnPressed;
@@ -148,14 +180,14 @@ public sealed class DictationEngine : IAsyncDisposable
     /// </remarks>
     public void TogglePushToTalk()
     {
-        if (State == DictationState.Idle) _ = BeginAsync();
+        if (State == DictationState.Idle) _ = BeginAsync(heldKey: false);
         else if (State == DictationState.Recording) _ = EndAsync();
     }
 
     private void OnPressed(object? sender, EventArgs e)
     {
         if (_hotkey.IsToggle) TogglePushToTalk();
-        else _ = BeginAsync();
+        else _ = BeginAsync(heldKey: true);
     }
 
     private void OnReleased(object? sender, EventArgs e)
@@ -163,47 +195,76 @@ public sealed class DictationEngine : IAsyncDisposable
         if (!_hotkey.IsToggle) _ = EndAsync();
     }
 
-    private async Task BeginAsync()
+    /// <summary>
+    /// Loads the speech model if it is not loaded already.
+    /// </summary>
+    /// <remarks>
+    /// Idempotent and safe to call early. Worth calling at startup rather than leaving to the
+    /// first utterance, because loading Parakeet takes 7–10 seconds and that would otherwise be
+    /// charged to the user's first dictation.
+    /// </remarks>
+    public ValueTask<bool> PrepareAsync(CancellationToken cancellationToken) =>
+        _transcriber.LoadAsync(cancellationToken);
+
+    /// <param name="heldKey">
+    /// Started by holding a push-to-talk key. Typing while that key is down would reach the
+    /// focused app as key+characters, so in this mode phrases are decoded and journaled live
+    /// but typed only once the key is released, in order.
+    /// </param>
+    private async Task BeginAsync(bool heldKey)
     {
+        Session session;
+
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
             if (State != DictationState.Idle) return;
 
-            _buffer = [];
-            _startedAt = _clock.Now;
-            _recording = new CancellationTokenSource();
+            session = new Session(_clock.Now, heldKey, LiveTyping, _dictionary());
+            session.Worker = Task.Run(() => DecodeAsync(session));
+            _session = session;
             SetState(DictationState.Recording);
-            _trace?.Invoke("begin: recording");
+            _trace?.Invoke($"begin: recording ({(heldKey ? "held key" : "toggle")}, live typing {(session.LiveTyping ? "on" : "off")})");
         }
         finally
         {
             _gate.Release();
         }
 
+        await CaptureAsync(session).ConfigureAwait(false);
+    }
+
+    private async Task CaptureAsync(Session session)
+    {
         var chunks = 0;
 
         try
         {
-            await foreach (var chunk in _capture.CaptureAsync(_recording!.Token).ConfigureAwait(false))
+            await foreach (var chunk in _capture.CaptureAsync(session.Recording.Token).ConfigureAwait(false))
             {
                 chunks++;
                 // Stop consuming the moment recording ends. Cancellation is cooperative, so
                 // chunks already queued still arrive after EndAsync has moved on — and
                 // without this guard one of them sets Level back to a reading that has
                 // already been zeroed.
-                if (State != DictationState.Recording) break;
+                if (session.Stopped) break;
 
-                // Copied, not referenced: capture implementations are entitled to reuse
-                // their buffer the moment this returns.
-                _buffer?.AddRange(chunk.Samples.Span);
+                session.Samples += chunk.Samples.Length;
+
+                // Cheap — an energy sum per 20 ms — so capture never waits on decoding: closed
+                // segments go to the worker's queue, which is unbounded, and this returns.
+                foreach (var segment in session.Segment(chunk.Samples.Span))
+                {
+                    session.Segments.Writer.TryWrite(segment);
+                }
+
                 Level = chunk.Rms();
                 Changed?.Invoke(this, EventArgs.Empty);
             }
         }
         catch (OperationCanceledException)
         {
-            // Normal: the key was released.
+            // Normal: recording was stopped.
         }
         catch (Exception e)
         {
@@ -218,22 +279,23 @@ public sealed class DictationEngine : IAsyncDisposable
             // nothing can raise the level afterwards and leave the meter stuck.
             Level = 0;
             Changed?.Invoke(this, EventArgs.Empty);
+            session.CaptureDone.TrySetResult();
         }
     }
 
     private async Task EndAsync()
     {
-        List<float>? samples;
+        Session session;
 
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (State != DictationState.Recording) return;
+            if (State != DictationState.Recording || _session is null) return;
 
-            await _recording!.CancelAsync().ConfigureAwait(false);
-            samples = _buffer;
-            _trace?.Invoke($"end: buffer holds {(samples is null ? "null" : samples.Count.ToString(System.Globalization.CultureInfo.InvariantCulture))}");
-            _buffer = null;
+            session = _session;
+            session.Stopped = true;
+            session.StoppedAt = _clock.Now;
+            await session.Recording.CancelAsync().ConfigureAwait(false);
             Level = 0;
             SetState(DictationState.Transcribing);
         }
@@ -244,7 +306,16 @@ public sealed class DictationEngine : IAsyncDisposable
 
         try
         {
-            await ProcessAsync(samples).ConfigureAwait(false);
+            // The tail can only be taken once nothing else will feed the segmenter.
+            await session.CaptureDone.Task.ConfigureAwait(false);
+
+            var tail = session.FlushSegmenter();
+            _trace?.Invoke($"end: {session.Samples} samples captured ({session.Samples / (double)AudioChunk.SampleRate:0.00}s), tail {tail?.Length ?? 0}");
+            if (tail is not null) session.Segments.Writer.TryWrite(tail);
+            session.Segments.Writer.TryComplete();
+
+            await session.Worker.ConfigureAwait(false);
+            Finish(session);
         }
         catch (Exception e)
         {
@@ -254,98 +325,179 @@ public sealed class DictationEngine : IAsyncDisposable
         }
         finally
         {
-            _recording?.Dispose();
-            _recording = null;
+            session.Dispose();
+            _session = null;
             SetState(DictationState.Idle);
         }
     }
 
     /// <summary>
-    /// Loads the speech model if it is not loaded already.
+    /// The one decode worker: transcribes, corrects, journals and types each segment, strictly
+    /// in order, until the queue is completed.
     /// </summary>
-    /// <remarks>
-    /// Idempotent and safe to call early. Worth calling at startup rather than leaving to the
-    /// first utterance, because loading Parakeet takes 7–10 seconds and that would otherwise be
-    /// charged to the user's first dictation.
-    /// </remarks>
-    public ValueTask<bool> PrepareAsync(CancellationToken cancellationToken) =>
-        _transcriber.LoadAsync(cancellationToken);
-
-    private async Task ProcessAsync(List<float>? samples)
+    private async Task DecodeAsync(Session session)
     {
-        if (samples is null || samples.Count == 0)
+        var bias = DictionaryCorrector.BiasPhrases(session.Entries);
+        var corrector = new DictionaryCorrector(session.Entries);
+
+        // Nothing else guarantees this, and a transcriber that was never loaded does not
+        // complain — it returns empty text, so every dictation silently produces nothing while
+        // the hotkey, the meter and the whole UI behave perfectly. Load is idempotent.
+        var ready = _transcriber.IsReady;
+        if (!ready)
         {
-            _trace?.Invoke($"process: nothing captured ({samples?.Count ?? 0} samples)");
-            return;
+            try
+            {
+                ready = await _transcriber.LoadAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                _trace?.Invoke($"process: model load FAILED {e.GetType().Name}: {e.Message}");
+            }
+
+            if (!ready) _trace?.Invoke("process: the speech model could not be loaded");
         }
 
-        _trace?.Invoke($"process: {samples.Count} samples ({samples.Count / (double)AudioChunk.SampleRate:0.00}s)");
-
-        // Nothing else does this, and a transcriber that was never loaded does not complain —
-        // it returns empty text, so every dictation silently produces nothing while the hotkey,
-        // the meter and the whole UI behave perfectly. Load is idempotent, so the cost here is
-        // one branch after the first utterance.
-        if (!_transcriber.IsReady && !await _transcriber.LoadAsync(CancellationToken.None).ConfigureAwait(false))
+        var number = 0;
+        await foreach (var segment in session.Segments.Reader.ReadAllAsync().ConfigureAwait(false))
         {
-            _trace?.Invoke("process: the speech model could not be loaded");
-            return;
+            number++;
+            if (!ready || session.Abandoned) continue;
+
+            string text;
+            try
+            {
+                text = await TranscribeAsync(segment, bias).ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                // One phrase lost, not the dictation: the next segment decodes as normal.
+                _trace?.Invoke($"segment {number}: decode FAILED {e.GetType().Name}: {e.Message}");
+                continue;
+            }
+
+            if (text.Length == 0)
+            {
+                _trace?.Invoke($"segment {number}: {segment.Length / (double)AudioChunk.SampleRate:0.00}s decoded to nothing");
+                continue;
+            }
+
+            // Per phrase, by design: a multi-word trigger split across a pause will not fire.
+            var (corrected, applied) = corrector.Apply(text);
+            corrected = corrected.Trim();
+            if (corrected.Length == 0) continue;
+
+            var piece = session.Typed.Count == 0 ? corrected : " " + corrected;
+            session.Typed.Add(piece);
+            session.Corrections.AddRange(applied);
+            _trace?.Invoke($"segment {number}: {segment.Length / (double)AudioChunk.SampleRate:0.00}s committed {corrected.Length} chars");
+
+            // Before typing, always: a crash then loses at most the phrase being spoken.
+            try
+            {
+                _journal?.Append(session.StartedAt, piece);
+            }
+            catch (Exception e)
+            {
+                _trace?.Invoke($"journal: append FAILED {e.GetType().Name}: {e.Message}");
+            }
+
+            try
+            {
+                SegmentCommitted?.Invoke(this, new CommittedSegment(session.Typed.Count - 1, corrected));
+            }
+            catch (Exception e)
+            {
+                _trace?.Invoke($"segment {number}: a SegmentCommitted subscriber threw {e.GetType().Name}: {e.Message}");
+            }
+
+            session.Pending.Append(piece);
+            if (session.CanTypeNow) await InjectPendingAsync(session).ConfigureAwait(false);
         }
 
-        // Measured from key release, because that is the wait the user actually feels — and
-        // it is the only figure on which a streaming and a batch engine compare honestly.
-        var releasedAt = _clock.Now;
-        var audio = new ReadOnlyMemory<float>(samples.ToArray());
+        if (!session.Abandoned) await InjectPendingAsync(session).ConfigureAwait(false);
+    }
 
-        var entries = _dictionary();
-        var bias = DictionaryCorrector.BiasPhrases(entries);
-
-        var pieces = AudioSegmenter.Split(audio);
-        var transcripts = new List<string>(pieces.Count);
-
-        foreach (var piece in pieces)
+    private async Task<string> TranscribeAsync(float[] segment, IReadOnlyList<string> bias)
+    {
+        // Segments are already far below the encoder's ceiling; this keeps the guarantee in
+        // one place should that ever stop being true.
+        var parts = new List<string>();
+        foreach (var piece in AudioSegmenter.Split(segment))
         {
-            var text = await _transcriber
-                .TranscribeAsync(piece, bias, CancellationToken.None)
-                .ConfigureAwait(false);
-
-            if (!string.IsNullOrWhiteSpace(text)) transcripts.Add(text.Trim());
+            var text = await _transcriber.TranscribeAsync(piece, bias, CancellationToken.None).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(text)) parts.Add(text.Trim());
         }
 
-        var raw = string.Join(' ', transcripts);
-        _trace?.Invoke($"process: {pieces.Count} segment(s) decoded to {raw.Length} chars");
+        return string.Join(' ', parts);
+    }
 
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            _trace?.Invoke("process: decoded nothing — silence, or the wrong microphone");
-            return;
-        }
+    /// <summary>Types everything committed but not yet typed, as one piece of text.</summary>
+    private async Task InjectPendingAsync(Session session)
+    {
+        if (session.Pending.Length == 0) return;
 
-        // The dictionary runs last and unconditionally. Biasing only raises the odds of the
-        // right word; this is the pass that guarantees it.
-        var (corrected, applied) = new DictionaryCorrector(entries).Apply(raw);
+        var text = session.Pending.ToString();
+        session.Pending.Clear();
 
-        var result = new DictationResult(
-            At: releasedAt,
-            AudioDuration: TimeSpan.FromSeconds((double)audio.Length / AudioChunk.SampleRate),
-            ProcessingTime: _clock.Now - releasedAt,
-            Text: corrected,
-            Corrections: applied);
-
-        // Isolated on purpose. Subscribers here do UI and disk work, and one of them throwing
-        // must not cost the user the text they just dictated — injection is the whole point of
-        // the app, and it happens after this.
         try
         {
-            Completed?.Invoke(this, result);
+            var injected = await _injector.InjectAsync(text, CancellationToken.None).ConfigureAwait(false);
+            _trace?.Invoke($"process: injected={injected} text=\"{text}\"");
         }
         catch (Exception e)
         {
-            _trace?.Invoke($"process: a Completed subscriber threw {e.GetType().Name}: {e.Message}");
+            _trace?.Invoke($"process: inject FAILED {e.GetType().Name}: {e.Message}");
+        }
+    }
+
+    private void Finish(Session session)
+    {
+        var text = string.Concat(session.Typed);
+        _trace?.Invoke($"process: {session.Typed.Count} phrase(s), {text.Length} chars");
+
+        if (text.Length == 0)
+        {
+            _trace?.Invoke("process: decoded nothing — silence, or the wrong microphone");
+        }
+        else
+        {
+            var result = new DictationResult(
+                At: session.StoppedAt,
+                AudioDuration: TimeSpan.FromSeconds((double)session.Samples / AudioChunk.SampleRate),
+                // From stop to the last character typed: the wait actually felt.
+                ProcessingTime: _clock.Now - session.StoppedAt,
+                Text: text,
+                Corrections: Merge(session.Corrections));
+
+            // Isolated on purpose. Subscribers do UI and disk work, and one of them throwing
+            // must not take the journal clean-up — or anything else — down with it.
+            try
+            {
+                Completed?.Invoke(this, result);
+            }
+            catch (Exception e)
+            {
+                _trace?.Invoke($"process: a Completed subscriber threw {e.GetType().Name}: {e.Message}");
+            }
         }
 
-        var injected = await _injector.InjectAsync(corrected, CancellationToken.None).ConfigureAwait(false);
-        _trace?.Invoke($"process: injected={injected} text=\"{corrected}\"");
+        try
+        {
+            _journal?.Complete();
+        }
+        catch (Exception e)
+        {
+            _trace?.Invoke($"journal: complete FAILED {e.GetType().Name}: {e.Message}");
+        }
     }
+
+    /// <summary>One entry per correction across all phrases, counts summed.</summary>
+    private static List<AppliedCorrection> Merge(List<AppliedCorrection> corrections) =>
+        corrections
+            .GroupBy(c => (c.From, c.To))
+            .Select(g => new AppliedCorrection(g.Key.From, g.Key.To, g.Sum(c => c.Count)))
+            .ToList();
 
     private void SetState(DictationState state)
     {
@@ -360,14 +512,94 @@ public sealed class DictationEngine : IAsyncDisposable
         _hotkey.Released -= OnReleased;
         _hotkey.Dispose();
 
-        if (_recording is not null)
+        if (_session is { } session)
         {
-            await _recording.CancelAsync().ConfigureAwait(false);
-            _recording.Dispose();
+            // Quitting mid-dictation: stop typing, let a decode in flight finish before the
+            // model is released, and leave the journal in place — the next start recovers what
+            // was committed into the history.
+            session.Abandoned = true;
+            session.Stopped = true;
+            await session.Recording.CancelAsync().ConfigureAwait(false);
+            session.Segments.Writer.TryComplete();
+
+            try
+            {
+                await session.Worker.WaitAsync(DisposeGrace).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                _trace?.Invoke("dispose: a phrase was still decoding");
+            }
         }
 
         await _capture.DisposeAsync().ConfigureAwait(false);
         await _transcriber.DisposeAsync().ConfigureAwait(false);
         _gate.Dispose();
+    }
+
+    /// <summary>Everything belonging to one dictation, from start to finish.</summary>
+    private sealed class Session(
+        DateTimeOffset startedAt, bool heldKey, bool liveTyping, IReadOnlyList<DictionaryEntry> entries) : IDisposable
+    {
+        private readonly LiveSegmenter _segmenter = new();
+        private readonly Lock _segmenterLock = new();
+        private volatile bool _stopped;
+        private volatile bool _abandoned;
+
+        public DateTimeOffset StartedAt { get; } = startedAt;
+
+        public bool LiveTyping { get; } = liveTyping;
+
+        public IReadOnlyList<DictionaryEntry> Entries { get; } = entries;
+
+        public CancellationTokenSource Recording { get; } = new();
+
+        public TaskCompletionSource CaptureDone { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Channel<float[]> Segments { get; } =
+            Channel.CreateUnbounded<float[]>(new UnboundedChannelOptions { SingleReader = true });
+
+        public Task Worker { get; set; } = Task.CompletedTask;
+
+        public long Samples { get; set; }
+
+        public DateTimeOffset StoppedAt { get; set; }
+
+        /// <summary>Recording has stopped — for a held key, the key is up.</summary>
+        public bool Stopped
+        {
+            get => _stopped;
+            set => _stopped = value;
+        }
+
+        /// <summary>The engine is being disposed mid-dictation.</summary>
+        public bool Abandoned
+        {
+            get => _abandoned;
+            set => _abandoned = value;
+        }
+
+        /// <summary>Every committed piece, as typed (or to be typed), in order.</summary>
+        public List<string> Typed { get; } = [];
+
+        /// <summary>Committed, journaled, not typed yet.</summary>
+        public StringBuilder Pending { get; } = new();
+
+        public List<AppliedCorrection> Corrections { get; } = [];
+
+        /// <summary>Whether a committed phrase may be typed the moment it is ready.</summary>
+        public bool CanTypeNow => LiveTyping && (!heldKey || Stopped) && !Abandoned;
+
+        public IReadOnlyList<float[]> Segment(ReadOnlySpan<float> samples)
+        {
+            lock (_segmenterLock) return _segmenter.Add(samples);
+        }
+
+        public float[]? FlushSegmenter()
+        {
+            lock (_segmenterLock) return _segmenter.Flush();
+        }
+
+        public void Dispose() => Recording.Dispose();
     }
 }

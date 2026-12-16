@@ -37,6 +37,9 @@ public sealed class MainWindow : Window
     private readonly DispatcherTimer _counterTimer;
     private readonly TextBlock _shortcutStatus;
     private readonly BrushedPanel _shortcutBanner;
+    private readonly TextBlock _liveText;
+    private readonly BrushedPanel _liveBanner;
+    private readonly EventHandler<CommittedSegment>? _onSegment;
 
     private Control? _transcriptionsView;
     private Control? _dictionaryView;
@@ -62,6 +65,27 @@ public sealed class MainWindow : Window
         _shortcutBanner = new BrushedPanel
         {
             Child = _shortcutStatus,
+            Margin = new Thickness(0, 0, 0, Tokens.Space.Base),
+            IsVisible = false,
+        };
+
+        // What has been typed so far in the dictation in progress, phrase by phrase. Plain ink on
+        // the panel: red means recording and the REC lamp already says that.
+        _liveText = new TextBlock
+        {
+            FontFamily = Tokens.Fonts.Grotesque,
+            FontSize = Tokens.Fonts.Body,
+            Foreground = Tokens.Brushes.Ink,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        _liveBanner = new BrushedPanel
+        {
+            Child = new StackPanel
+            {
+                Spacing = Tokens.Space.Tight,
+                Margin = new Thickness(Tokens.Space.Base),
+                Children = { new Silkscreen { Text = "TYPED SO FAR" }, _liveText },
+            },
             Margin = new Thickness(0, 0, 0, Tokens.Space.Base),
             IsVisible = false,
         };
@@ -107,7 +131,16 @@ public sealed class MainWindow : Window
         Content = BuildLayout();
         ShowSection(transcriptions: true);
 
-        if (_composition?.Engine is not null) _composition.Engine.Start();
+        if (_composition?.Engine is not null)
+        {
+            // Raised on the decode worker's thread. Marshalled, never applied directly: a UI
+            // update from the dictation pipeline's thread once threw inside the engine and
+            // silently ate every transcript.
+            _onSegment = (_, segment) => Dispatcher.UIThread.Post(() => ShowSegment(segment));
+            _composition.Engine.SegmentCommitted += _onSegment;
+            _composition.Engine.Start();
+        }
+
         SyncFromEngine();
     }
 
@@ -118,6 +151,7 @@ public sealed class MainWindow : Window
         root.Children.Add(Panels.Docked(BuildTransportPanel(), Dock.Top));
         root.Children.Add(Panels.Docked(BuildSectionKeys(), Dock.Top));
         root.Children.Add(Panels.Docked(_shortcutBanner, Dock.Top));
+        root.Children.Add(Panels.Docked(_liveBanner, Dock.Top));
 
         if (_composition is not null && !Composition.IsModelInstalled)
         {
@@ -293,6 +327,10 @@ public sealed class MainWindow : Window
         _shortcutStatus.IsVisible = _shortcutStatus.Text is not null;
         _shortcutBanner.IsVisible = _shortcutStatus.IsVisible;
 
+        // The running text belongs to the dictation in progress; once it is over, the history
+        // below holds it.
+        if (!recording) _liveBanner.IsVisible = false;
+
         _meter.Level = engine.Level;
         _meter.IsActive = recording;
         _recordLamp.IsLit = engine.State == DictationState.Recording;
@@ -336,6 +374,25 @@ public sealed class MainWindow : Window
         SyncFromEngine();
     }
 
+    /// <summary>
+    /// Shows a committed phrase in the running text. Must be called on the UI thread; exposed
+    /// for headless tests.
+    /// </summary>
+    public void ShowSegment(CommittedSegment segment)
+    {
+        ArgumentNullException.ThrowIfNull(segment);
+
+        // Index 0 opens a new dictation; later phrases append, exactly as they were typed.
+        _liveText.Text = segment.Index == 0 ? segment.Text : $"{_liveText.Text} {segment.Text}";
+        _liveBanner.IsVisible = true;
+    }
+
+    /// <summary>The running text of the dictation in progress. Exposed for headless tests.</summary>
+    public string LiveText => _liveText.Text ?? string.Empty;
+
+    /// <summary>Whether the running text is on show. Exposed for headless tests.</summary>
+    public bool IsLiveTextVisible => _liveBanner.IsVisible;
+
     /// <summary>Whether the transport is engaged. Exposed for headless tests.</summary>
     public bool IsRecording { get; private set; }
 
@@ -361,6 +418,7 @@ public sealed class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _counterTimer.Stop();
+        if (_onSegment is not null && _composition?.Engine is { } engine) engine.SegmentCommitted -= _onSegment;
         base.OnClosed(e);
     }
 }

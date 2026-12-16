@@ -115,6 +115,39 @@ public interface ITranscriber : IAsyncDisposable
 }
 
 /// <summary>
+/// A crash journal for the dictation in progress: what has been committed so far, on disk.
+/// </summary>
+/// <remarks>
+/// Text is typed phrase by phrase while recording continues, so a crash mid-dictation must not
+/// lose what was already said. Every committed piece is appended here before it is typed; a
+/// normal finish removes the journal, so one that survives to the next start belongs to a
+/// dictation that never finished.
+/// </remarks>
+public interface IDictationJournal
+{
+    /// <summary>
+    /// Appends one committed piece, exactly as it will be typed (leading space included), and
+    /// makes it durable before returning. The first append of a dictation starts the journal.
+    /// </summary>
+    /// <param name="startedAt">When the dictation started; recorded with its first piece.</param>
+    /// <param name="piece">The text, as it will be handed to the injector.</param>
+    void Append(DateTimeOffset startedAt, string piece);
+
+    /// <summary>Marks the current dictation as finished, removing its journal.</summary>
+    void Complete();
+
+    /// <summary>
+    /// Returns, and removes, the journal of a dictation that never finished — or null.
+    /// </summary>
+    JournalRecovery? Recover();
+}
+
+/// <summary>What survived of a dictation that never finished.</summary>
+/// <param name="StartedAt">When it started.</param>
+/// <param name="Text">Every piece that was committed, joined exactly as it was typed.</param>
+public sealed record JournalRecovery(DateTimeOffset StartedAt, string Text);
+
+/// <summary>
 /// Wall-clock time, behind an interface so timing logic is testable.
 /// </summary>
 /// <remarks>

@@ -88,11 +88,14 @@ jobs:
           $run = Start-Process -FilePath $exe -ArgumentList '--selftest' -Wait -PassThru -NoNewWindow
           if ($run.ExitCode -ne 0) { throw "self-test failed with exit code $($run.ExitCode)" }
 
-      - name: Upload the exe
+      # The whole publish folder, not just the exe: it is exactly what tools/install-shortcut.ps1
+      # copies into %LOCALAPPDATA%\Murmur\app (same switches), so an install can come from CI
+      # on a machine whose application-control policy blocks building it locally.
+      - name: Upload the published app
         uses: actions/upload-artifact@v4
         with:
           name: Murmur-win-x64
-          path: windows/artifacts/publish/Murmur.App.exe
+          path: windows/artifacts/publish/
           if-no-files-found: error
           compression-level: 0
 

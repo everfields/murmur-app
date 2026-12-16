@@ -44,7 +44,20 @@ public static class AudioSegmenter
     private const int SearchSamples = SilenceSearchSeconds * AudioChunk.SampleRate;
 
     /// <summary>Window used when scoring quietness, in samples (~20 ms).</summary>
-    private const int EnergyWindow = AudioChunk.SampleRate / 50;
+    /// <remarks>Shared with <see cref="LiveSegmenter"/>, so both judge quiet the same way.</remarks>
+    internal const int EnergyWindow = AudioChunk.SampleRate / 50;
+
+    /// <summary>
+    /// The quietness measure: mean absolute amplitude over <paramref name="window"/>, 0…1.
+    /// </summary>
+    internal static double Energy(ReadOnlySpan<float> window)
+    {
+        if (window.IsEmpty) return 0;
+
+        double energy = 0;
+        foreach (var sample in window) energy += Math.Abs(sample);
+        return energy / window.Length;
+    }
 
     /// <summary>
     /// Splits <paramref name="samples"/> into segments no longer than
@@ -86,7 +99,7 @@ public static class AudioSegmenter
     /// <summary>
     /// Finds the lowest-energy window in <c>[from, to)</c> and returns its midpoint.
     /// </summary>
-    private static int FindQuietestPoint(ReadOnlySpan<float> samples, int from, int to)
+    internal static int FindQuietestPoint(ReadOnlySpan<float> samples, int from, int to)
     {
         from = Math.Max(from, 0);
         to = Math.Min(to, samples.Length);
@@ -97,8 +110,7 @@ public static class AudioSegmenter
 
         for (var offset = from; offset + EnergyWindow <= to; offset += EnergyWindow)
         {
-            double energy = 0;
-            for (var i = offset; i < offset + EnergyWindow; i++) energy += Math.Abs(samples[i]);
+            var energy = Energy(samples.Slice(offset, EnergyWindow));
 
             if (energy < quietest)
             {

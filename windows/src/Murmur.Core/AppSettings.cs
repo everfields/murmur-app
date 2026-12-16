@@ -84,6 +84,18 @@ public sealed record SettingsData
 
     /// <summary>Whether to keep a transcript history.</summary>
     public bool KeepHistory { get; init; } = true;
+
+    /// <summary>
+    /// Whether to type each phrase at the pause that ends it, while recording continues.
+    /// Off, the whole dictation is typed once, when recording stops.
+    /// </summary>
+    /// <remarks>
+    /// On by default: text appearing as you speak is reassuring, and a crash before the end
+    /// then costs at most the phrase being spoken. With a held push-to-talk key the phrases
+    /// still wait for the release either way, because typing under a held key would reach the
+    /// focused app as key+characters.
+    /// </remarks>
+    public bool LiveTyping { get; init; } = true;
 }
 
 /// <summary>Settings, persisted as JSON.</summary>

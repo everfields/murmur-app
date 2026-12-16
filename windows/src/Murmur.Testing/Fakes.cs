@@ -15,6 +15,7 @@ public sealed class FakeAudioCapture : IAudioCapture
 {
     private readonly float[] _samples;
     private readonly int _chunkSize;
+    private readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>Replays a fixed buffer as a series of chunks.</summary>
     /// <param name="samples">16 kHz mono float.</param>
@@ -41,8 +42,37 @@ public sealed class FakeAudioCapture : IAudioCapture
     public static FakeAudioCapture Silence(double seconds) =>
         new(new float[(int)(seconds * AudioChunk.SampleRate)]);
 
+    /// <summary>
+    /// Generates speech-like and silent stretches in sequence: a tone at each part's amplitude,
+    /// or digital silence where the amplitude is zero.
+    /// </summary>
+    /// <param name="parts">Each part's length in seconds and its amplitude.</param>
+    public static FakeAudioCapture Pattern(params (double Seconds, float Amplitude)[] parts) =>
+        new(PatternSamples(parts));
+
+    /// <summary>The samples <see cref="Pattern"/> plays.</summary>
+    public static float[] PatternSamples(params (double Seconds, float Amplitude)[] parts)
+    {
+        ArgumentNullException.ThrowIfNull(parts);
+
+        var samples = new List<float>();
+        foreach (var (seconds, amplitude) in parts)
+        {
+            var count = (int)(seconds * AudioChunk.SampleRate);
+            for (var i = 0; i < count; i++)
+            {
+                samples.Add(amplitude * MathF.Sin(2 * MathF.PI * 440 * i / AudioChunk.SampleRate));
+            }
+        }
+
+        return [.. samples];
+    }
+
     /// <inheritdoc />
     public bool IsCapturing { get; private set; }
+
+    /// <summary>Completes once every sample has been handed over, the first time through.</summary>
+    public Task Drained => _drained.Task;
 
     /// <inheritdoc />
     public async IAsyncEnumerable<AudioChunk> CaptureAsync(
@@ -64,6 +94,8 @@ public sealed class FakeAudioCapture : IAudioCapture
 
                 await Task.Yield();
             }
+
+            _drained.TrySetResult();
         }
         finally
         {
@@ -116,6 +148,7 @@ public sealed class FakeHotkeySource : IHotkeySource
 public sealed class FakeTranscriber : ITranscriber
 {
     private readonly Queue<string> _responses;
+    private int _calls;
 
     /// <summary>Each call returns the next response; the last repeats once exhausted.</summary>
     public FakeTranscriber(params string[] responses) => _responses = new Queue<string>(responses);
@@ -125,6 +158,19 @@ public sealed class FakeTranscriber : ITranscriber
 
     /// <summary>The bias list handed over on the most recent call.</summary>
     public IReadOnlyList<string> LastBias { get; private set; } = [];
+
+    /// <summary>Zero-based call numbers that throw instead of answering.</summary>
+    /// <remarks>A failing call still consumes its response, as a real decode of that audio would.</remarks>
+    public ISet<int> FailOnCalls { get; } = new HashSet<int>();
+
+    /// <summary>
+    /// When set, every call waits for one release of this semaphore before answering — the way
+    /// to make decoding fall behind capture on purpose.
+    /// </summary>
+    public SemaphoreSlim? Gate { get; set; }
+
+    /// <summary>How many calls have finished, including failed ones.</summary>
+    public int Calls => Volatile.Read(ref _calls);
 
     /// <inheritdoc />
     public bool IsReady { get; private set; }
@@ -137,7 +183,7 @@ public sealed class FakeTranscriber : ITranscriber
     }
 
     /// <inheritdoc />
-    public ValueTask<string> TranscribeAsync(
+    public async ValueTask<string> TranscribeAsync(
         ReadOnlyMemory<float> samples,
         IReadOnlyList<string> biasPhrases,
         CancellationToken cancellationToken)
@@ -146,12 +192,17 @@ public sealed class FakeTranscriber : ITranscriber
         // throwing. The fake used to transcribe regardless, which is exactly why nothing caught
         // the app never calling LoadAsync at all — every test passed against a model that, in
         // production, was not there.
-        if (!IsReady) return ValueTask.FromResult(string.Empty);
+        if (!IsReady) return string.Empty;
+
+        if (Gate is not null) await Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
 
         SegmentLengths.Add(samples.Length);
         LastBias = biasPhrases;
         var text = _responses.Count > 1 ? _responses.Dequeue() : _responses.Peek();
-        return ValueTask.FromResult(text);
+        var call = Interlocked.Increment(ref _calls) - 1;
+
+        if (FailOnCalls.Contains(call)) throw new InvalidOperationException($"decode {call} failed on purpose");
+        return text;
     }
 
     /// <inheritdoc />
@@ -176,6 +227,43 @@ public sealed class RecordingTextInjector : ITextInjector
     {
         Injected.Add(text);
         return ValueTask.FromResult(true);
+    }
+}
+
+/// <summary>Records what the engine journaled, in memory.</summary>
+public sealed class FakeDictationJournal : IDictationJournal
+{
+    /// <summary>Every piece appended, in order. Kept after <see cref="Complete"/> so tests can read it.</summary>
+    public List<string> Pieces { get; } = [];
+
+    /// <summary>How many times a dictation was marked finished.</summary>
+    public int Completions { get; private set; }
+
+    /// <summary>Called with each piece just before it is recorded — to observe ordering.</summary>
+    public Action<string>? Appending { get; set; }
+
+    /// <summary>What <see cref="Recover"/> hands back, once.</summary>
+    public JournalRecovery? Orphan { get; set; }
+
+    /// <inheritdoc />
+    public void Append(DateTimeOffset startedAt, string piece)
+    {
+        Appending?.Invoke(piece);
+        Pieces.Add(piece);
+    }
+
+    /// <inheritdoc />
+    public void Complete()
+    {
+        Completions++;
+    }
+
+    /// <inheritdoc />
+    public JournalRecovery? Recover()
+    {
+        var orphan = Orphan;
+        Orphan = null;
+        return orphan;
     }
 }
 

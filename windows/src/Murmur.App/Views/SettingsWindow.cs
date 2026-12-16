@@ -134,6 +134,10 @@ public sealed class SettingsWindow : Window
                 {
                     Toggle("Type transcripts into the focused app", _settings.Data.InjectText,
                         v => Save(_settings.Data with { InjectText = v })),
+                    Toggle("Type each phrase at the pause, while still recording", _settings.Data.LiveTyping,
+                        v => Save(_settings.Data with { LiveTyping = v })),
+                    Note("Off: the whole dictation is typed once, when recording stops. With a held "
+                       + "key, phrases always wait for the key to be released."),
                     Toggle("Keep a transcript history", _settings.Data.KeepHistory,
                         v => Save(_settings.Data with { KeepHistory = v })),
                 },
