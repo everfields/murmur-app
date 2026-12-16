@@ -1,4 +1,5 @@
 using Avalonia;
+using Murmur.Abstractions;
 
 namespace Murmur.App;
 
@@ -23,12 +24,27 @@ public static class Program
             return SelfTest.Run();
         }
 
-        return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+        // Do this before Avalonia, Composition, model loading or hotkey registration.
+        // Reopening the shortcut must show the tray instance, not compete with it.
+        using var instance = PlatformFactory.CreateAppInstance();
+        if (OperatingSystem.IsWindows() && instance is null)
+        {
+            Console.Error.WriteLine("Murmur could not initialize its Windows instance coordinator.");
+            return 1;
+        }
+        if (instance is { IsPrimary: false })
+        {
+            instance.ActivateExisting();
+            return 0;
+        }
+        return BuildAvaloniaApp(instance).StartWithClassicDesktopLifetime(args);
     }
 
     /// <summary>Configures Avalonia. Also used by the headless test host.</summary>
-    public static AppBuilder BuildAvaloniaApp() =>
-        AppBuilder.Configure<App>()
+    public static AppBuilder BuildAvaloniaApp() => BuildAvaloniaApp(null);
+
+    private static AppBuilder BuildAvaloniaApp(IAppInstance? instance) =>
+        AppBuilder.Configure(() => new App(instance))
             .UsePlatformDetect()
             .WithInterFont()
             .LogToTrace();

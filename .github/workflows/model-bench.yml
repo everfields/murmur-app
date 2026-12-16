@@ -1,0 +1,92 @@
+name: Model bench
+
+# Measures the speech-model variants side by side on a Windows runner, through
+# Murmur.HardwareCheck's `bench` stage: the app's own ParakeetTranscriber, its configuration
+# and thread count, and the pinned sherpa-onnx. This is how a candidate model is verified
+# before the app prefers it, on hardware a contributor's machine policy cannot block.
+#
+# Manual (workflow_dispatch, once this file is on main) or on a push to a bench/** branch.
+# It downloads ~1 GB of model archives, so it deliberately does not run on every push.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['bench/**']
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  bench:
+    name: Parakeet v3 vs Ultra
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: windows
+        shell: pwsh
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: windows/global.json
+
+      - name: Runner hardware
+        run: |
+          Get-CimInstance Win32_Processor | Select-Object Name, NumberOfCores, NumberOfLogicalProcessors | Format-List
+          "RAM: {0} GB" -f [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB, 1)
+
+      - name: Cache model archives
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/archives
+          key: parakeet-int8-archives-v3-ultra
+
+      - name: Download and lay out the models
+        run: |
+          $archives = Join-Path $env:RUNNER_TEMP 'archives'
+          $models   = Join-Path $env:RUNNER_TEMP 'models'
+          New-Item -ItemType Directory -Force $archives, $models | Out-Null
+          foreach ($v in 'v3', 'ultra') {
+            $name = "sherpa-onnx-nemo-parakeet-tdt-0.6b-$v-int8"
+            $archive = Join-Path $archives "$name.tar.bz2"
+            if (-not (Test-Path $archive)) {
+              curl.exe -L --fail -sS -o $archive "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$name.tar.bz2"
+              if ($LASTEXITCODE -ne 0) { throw "download failed: $name" }
+            }
+            tar -xjf $archive -C $models
+            if ($LASTEXITCODE -ne 0) { throw "extract failed: $name" }
+            # The app's layout: four files flat in models\parakeet-<variant>.
+            $dir = Join-Path $models "parakeet-$v"
+            New-Item -ItemType Directory -Force $dir | Out-Null
+            foreach ($f in 'encoder.int8.onnx', 'decoder.int8.onnx', 'joiner.int8.onnx', 'tokens.txt') {
+              Copy-Item -Force (Join-Path $models "$name\$f") (Join-Path $dir $f)
+            }
+            Get-ChildItem $dir | Select-Object Name, Length | Format-Table -AutoSize
+          }
+
+      - name: Build the hardware check
+        run: dotnet build tools/Murmur.HardwareCheck/Murmur.HardwareCheck.csproj --configuration Release
+
+      # Alternating, one process per model per round, so neither model is always measured on
+      # a colder or a warmer machine. The same clips (v3's test_wavs) feed both.
+      - name: Bench
+        run: |
+          $models = Join-Path $env:RUNNER_TEMP 'models'
+          $wavs = 'en', 'es', 'fr', 'de' | ForEach-Object {
+            Join-Path $models "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8\test_wavs\$_.wav"
+          }
+          foreach ($round in 1, 2) {
+            foreach ($v in 'v3', 'ultra') {
+              Write-Host "---- round $round, $v ----"
+              dotnet run --project tools/Murmur.HardwareCheck/Murmur.HardwareCheck.csproj --configuration Release --no-build -- bench (Join-Path $models "parakeet-$v") @wavs
+              if ($LASTEXITCODE -ne 0) { throw "bench failed for $v" }
+            }
+          }

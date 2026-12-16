@@ -115,6 +115,18 @@ public sealed class TranscriptionsView : UserControl
             },
         };
 
+        // A dictation the app never finished — it crashed or was quit mid-sentence — recovered
+        // from the crash journal on the next start.
+        if (record.Recovered)
+        {
+            header.Children.Add(new Silkscreen
+            {
+                Text = "RECOVERED",
+                Foreground = new SolidColorBrush(Tokens.Colors.InkOnDeck, 0.55),
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+        }
+
         var actions = new StackPanel
         {
             Orientation = Orientation.Horizontal,

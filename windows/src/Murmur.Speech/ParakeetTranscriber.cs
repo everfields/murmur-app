@@ -6,7 +6,8 @@ using SherpaOnnx;
 namespace Murmur.Speech;
 
 /// <summary>
-/// NVIDIA Parakeet TDT, running locally through sherpa-onnx.
+/// NVIDIA Parakeet TDT — preferably Moondream's Parakeet Ultra post-training of it — running
+/// locally through sherpa-onnx.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -89,12 +90,25 @@ public sealed class ParakeetTranscriber : ITranscriber
 
     /// <summary>The known releases, best first.</summary>
     /// <remarks>
-    /// v3 leads because it is a strict superset in practice: same encoder size and the same
-    /// speed, a larger vocabulary, and 24 more languages. There is no reason to prefer v2 once
-    /// v3 is present, so a machine carrying both silently gets the better one.
+    /// <para>
+    /// Ultra leads: it is Moondream's post-training of v3 — the same graph, the same tokens,
+    /// the same 25 languages and the same configuration here — with a lower word error rate on
+    /// Spanish and English. Nothing about loading or decoding differs, so it is purely the
+    /// better set of weights; see <c>docs/PARAKEET-WINDOWS.md</c> for the measurements.
+    /// </para>
+    /// <para>
+    /// v3 follows because it is a strict superset of v2 in practice: same encoder size and the
+    /// same speed, a larger vocabulary, and 24 more languages. A machine carrying several
+    /// silently gets the best one.
+    /// </para>
     /// </remarks>
     public static IReadOnlyList<ModelVariant> Variants { get; } =
     [
+        new ModelVariant(
+            "parakeet-ultra",
+            "Parakeet Ultra",
+            "25 European languages, including Spanish",
+            IsMultilingual: true),
         new ModelVariant(
             "parakeet-v3",
             "Parakeet v3",
@@ -114,10 +128,10 @@ public sealed class ParakeetTranscriber : ITranscriber
     /// and update the model itself even when installed under Program Files.
     /// </para>
     /// <para>
-    /// Variant-major, not location-major: every location for v3 is tried before any location
-    /// for v2. A user who installed the multilingual model gets it even if an old English-only
-    /// copy is still sitting next to the executable — the alternative would silently downgrade
-    /// them to English on the strength of where a stale folder happens to live.
+    /// Variant-major, not location-major: every location for one variant is tried before any
+    /// location for the next. A user who installed a better model gets it even if an older one
+    /// — an English-only v2, say — is still sitting next to the executable; the alternative
+    /// would silently downgrade them on the strength of where a stale folder happens to live.
     /// </para>
     /// </remarks>
     public static IEnumerable<string> DefaultSearchPaths()

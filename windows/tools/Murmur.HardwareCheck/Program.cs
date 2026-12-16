@@ -17,15 +17,19 @@ using Murmur.Speech;
 // SendInput path Windows uses for physical keys, and the injection target is a window this
 // process owns, so nothing is typed into the user's other applications.
 //
-// Usage:  Murmur.HardwareCheck [hook|shortcut|audio|inject|model|all]
+// Usage:  Murmur.HardwareCheck [hook|shortcut|instance|audio|inject|model|all]
+//         Murmur.HardwareCheck bench <model-dir> <clip.wav>...
 
 Console.OutputEncoding = Encoding.UTF8;
 
 var stage = args.Length > 0 ? args[0] : "all";
 var failures = 0;
 
+if (stage is "bench") return Bench.Run(args[1..]) == 0 ? 0 : 1;
+
 if (stage is "all" or "hook") failures += HookCheck(ConfiguredKey());
 if (stage is "shortcut") failures += ShortcutCheck();
+if (stage is "instance") failures += InstanceCheck.Run();
 if (stage is "all" or "audio") failures += MicrophoneCheck();
 if (stage is "all" or "inject") failures += InjectionCheck();
 if (stage is "all" or "model") failures += ModelCheck();
@@ -346,7 +350,7 @@ static int ModelCheck()
 
     if (variant is { IsMultilingual: false })
     {
-        Console.WriteLine("  NOTE: this model is English-only. Dictating Spanish needs parakeet-v3.");
+        Console.WriteLine("  NOTE: this model is English-only. Dictating Spanish needs parakeet-ultra (or parakeet-v3).");
     }
 
     // A second of silence: this proves the native layer is genuinely open rather than holding a

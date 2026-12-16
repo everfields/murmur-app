@@ -2,15 +2,14 @@
 
 The Windows port of Murmur — push-to-talk dictation, on-device.
 
-> **Status: runs on real Windows hardware; nobody has dictated with it yet.** On this
-> machine — Lenovo ThinkPad, Core Ultra 7 165H, 32 GB RAM, Windows 11 build 26100, x64,
-> .NET SDK 10.0.204 — the full solution *including* `Murmur.Platform.Windows` builds at zero
-> warnings with `-warnaserror`, all tests pass, `--selftest` reports all 11 checks ok against
-> the real platform layer, and Parakeet transcribes English, Spanish, French and German test
-> audio correctly. `Murmur.HardwareCheck` additionally proves the keyboard hook fires, the
-> microphone opens, and `SendInput` types Spanish into a foreground window byte-for-byte. What
-> still has *not* happened is a human holding the key and speaking — one link, and it is the
-> last one. See [Honesty](#honesty).
+> **Status: dictated with on real Windows hardware.** On a Lenovo ThinkPad — Core Ultra 7
+> 165H, 32 GB RAM, Windows 11 build 26100, x64 — the full solution *including*
+> `Murmur.Platform.Windows` built at zero warnings with `-warnaserror`, the tests and
+> `--selftest` passed, `Murmur.HardwareCheck` proved the hook, the microphone and `SendInput`,
+> and on 29 Sep 2026 the owner dictated four Spanish passages (6.6 s to 79.4 s) that were
+> decoded and typed. Since then the app prefers **Parakeet Ultra** and types **phrase by phrase
+> while you speak** ([Live segments](#live-segments)); both are verified in CI and on a CI
+> runner, and neither has yet been tried by a person. See [Honesty](#honesty).
 
 ---
 
@@ -32,11 +31,13 @@ The consequence that shapes everything: **Windows has no counterpart to Apple's
 engine, and the app cannot transcribe until the model is downloaded —
 see [`docs/PARAKEET-WINDOWS.md`](../docs/PARAKEET-WINDOWS.md).
 
-The app prefers the **multilingual v3 model** (25 European languages, Spanish among them) and
-falls back to the English-only v2: it searches `models\parakeet-v3\` before
-`models\parakeet-v2\`, in `%LOCALAPPDATA%\Murmur\` and then beside the executable. There is no
-language setting to choose — the model identifies the spoken language itself. Download
-routes, sizes and the corporate-proxy workarounds are all in that document.
+The app prefers **Parakeet Ultra** — Moondream's post-training of NVIDIA's multilingual v3,
+same graph and same 25 European languages, lower error rates — then falls back to **v3** and
+finally the English-only **v2**: it searches `models\parakeet-ultra\`, then
+`models\parakeet-v3\`, then `models\parakeet-v2\`, each in `%LOCALAPPDATA%\Murmur\` before
+beside the executable. There is no language setting to choose — the model identifies the
+spoken language itself. Download routes, sizes, measurements and the corporate-proxy
+workarounds are all in that document.
 
 What *is* genuinely shared is the dictionary's behaviour, and it is shared as a contract
 rather than as code: [`shared/dictionary-test-vectors.json`](../shared/dictionary-test-vectors.json).
@@ -118,8 +119,8 @@ windows/
 │  └─ Murmur.Platform.Windows/    the ONLY Win32 code            net10.0-windows
 ├─ tests/
 │  ├─ Murmur.Dictionary.Tests/    the shared vectors             52 tests
-│  ├─ Murmur.Core.Tests/          engine, chunking, storage      42 tests
-│  └─ Murmur.App.Tests/           headless Avalonia UI           18 tests
+│  ├─ Murmur.Core.Tests/          engine, segments, storage      71 tests
+│  └─ Murmur.App.Tests/           headless Avalonia UI           22 tests
 └─ tools/
    └─ Murmur.HardwareCheck/       hook, mic, injection           net10.0-windows
 ```
@@ -148,7 +149,7 @@ projects, behind an interface.
 ```bash
 cd windows
 dotnet build Murmur.sln --no-incremental -warnaserror   # 0 warnings
-dotnet test  Murmur.sln                                 # 112 passed, 0 failed
+dotnet test  Murmur.sln                                 # 145 passed, 0 failed (CI)
 ```
 
 Then `Murmur.App --selftest` — 11 checks, and the only way to exercise the reflection-loaded
@@ -160,13 +161,50 @@ builds and tests normally, including the full UI suite:
 
 ```bash
 cd windows
-dotnet test Murmur.CrossPlatform.slnf -c Release      # ~0.5s, all 112 tests
+dotnet test Murmur.CrossPlatform.slnf -c Release      # every test in Murmur.sln
 ```
 
 `--no-incremental` is not optional in CI. Roslyn does not re-emit analyzer warnings on an
 incremental build, so `-warnaserror` would pass on cached results and prove nothing.
 
 ---
+
+## <a id="live-segments"></a>Live segments: text appears while you speak
+
+Dictating into a terminal, one dump at the end is a long silence followed by a wall of text —
+and a crash before the end loses all of it. So while recording, Murmur cuts the audio at
+natural pauses, decodes each phrase with the same model, and types it straight away:
+
+- **A pause is ~600 ms of quiet after at least ~1.5 s of speech.** Quiet is judged by energy
+  against a noise floor that adapts to the room — the measure `AudioSegmenter` already used —
+  so there is no second model and no new package. Exact zeros — a device starting up, muted
+  or dropping out — count as quiet but never as the room's noise level. Shorter phrases wait
+  for the next pause, because a lone word decodes worse than the phrase around it.
+- **Speech that runs 15 s without a pause is cut at its quietest point** in the last 4 s; the
+  model's own guidance is 15–20 s chunks split at silences.
+- **Each phrase is final.** It is not a word-by-word preview: one offline model, final
+  quality, typed once. Typing is **append-only** — no backspaces, nothing revised — with one
+  space before every phrase after the first. A phrase that decodes to nothing types nothing.
+- **Stopping flushes the rest** the same way, so the last phrase arrives right after you stop.
+  It waits at most 2 s for the microphone to let go; a device that ignores the stop costs a
+  log line, and anything it delivers afterwards is discarded, never typed.
+- **One decode worker, strictly in order.** Capture never waits on it; if decoding falls
+  behind, phrases queue and still arrive in order, including those still queued at stop.
+- **Crash journal.** Each phrase is written to `%LOCALAPPDATA%\Murmur\dictation.journal`
+  before it is typed; finishing deletes it. If Murmur dies mid-dictation, the next start puts
+  what was committed into the history marked RECOVERED. A crash loses at most the phrase
+  being spoken.
+- **A held push-to-talk key defers typing to its release**, because typing while a key is
+  held reaches the focused app as key+characters. Phrases are still decoded and journaled as
+  you speak. Win + Shift + D and RECORD type live.
+- **Settings → Behaviour → "Type each phrase at the pause"** (`LiveTyping`, on by default).
+  Off, the whole dictation is typed once, when recording stops, as before.
+- The main window shows the running text, **TYPED SO FAR**, while a dictation is in progress.
+
+**Limits.** The dictionary runs on each phrase separately, so a multi-word trigger that you
+happen to split with a pause will not fire. The thresholds are named constants in
+`LiveSegmenter` and were chosen from the design, not tuned on a real voice yet: how they cut
+real speech in a real room is the thing still to be tried.
 
 ## Installing it, with a shortcut
 
@@ -184,6 +222,11 @@ every app-specific key binding. OFF and the existing hold-to-talk keys remain av
 Changing the selection applies immediately and finishes any recording in progress.
 Existing installs keep their choice; new installs still default to OFF.
 
+Murmur runs once per Windows user/session. Opening its Desktop or Start Menu shortcut
+again restores the existing window, including when it is hidden in the tray. It does
+not load another model or compete with itself for Win + Shift + D. The published
+`--selftest` remains independent and can run while the app is open.
+
 Check registration, repeat suppression, release handling and cleanup on Windows with:
 
 ```powershell
@@ -192,6 +235,10 @@ dotnet run --project tools/Murmur.HardwareCheck -c Release -- shortcut
 
 Close Murmur before this check so it does not own the shortcut. The check uses synthetic
 key events, captures no microphone audio and injects no text.
+
+`dotnet run --project tools/Murmur.HardwareCheck -c Release -- instance` checks duplicate
+launch detection, activation during startup, repeat activation, and recovery after exit
+or abandoned ownership. It uses an isolated instance name and can run while Murmur is open.
 
 ### Desktop and Start Menu shortcuts
 
@@ -208,7 +255,7 @@ powershell -ExecutionPolicy Bypass -File tools/install-shortcut.ps1
 
 **Per-user, no administrator rights.** The app lands in `%LOCALAPPDATA%\Murmur\app`, beside
 the `models\`, `settings.json` and `murmur.log` it already keeps in `%LOCALAPPDATA%\Murmur` —
-so uninstalling the app leaves the model (640 MB for v3), the settings and the transcripts
+so uninstalling the app leaves the model (~670 MB for Ultra), the settings and the transcripts
 untouched.
 It publishes with the same switches CI uses, so the exe on the Desktop is the artifact that
 gets smoke-tested on every push.
@@ -291,18 +338,24 @@ The two that affect this code are both handled: culture-sensitive case-insensiti
 that are *not* fixable are simply avoided: ICU folds `ß` to `ss` and .NET does not, and
 .NET's `.` splits surrogate pairs. Neither is reachable from the patterns this code builds.
 
-**Still unverified — one link, and it needs a person.** Every stage of the pipeline has now run
-on real hardware, but never with real *speech* in it: microphone audio containing a human voice
-has not been transcribed. Audio capture is proven, and transcription is proven from files, but
-the join between them is not.
+**Verified with a person, on the ThinkPad.** On 29 Sep 2026 `%LOCALAPPDATA%\Murmur\murmur.log`
+recorded four spoken Spanish dictations — 6.6 s, 13.3 s, 25.6 s and 79.4 s — each decoded by
+Parakeet v3 and handed to `SendInput` with `injected=True`; the texts are in
+`transcripts.jsonl`. Real voice, real microphone, real injection: the link this section used to
+call missing.
 
-Acoustic loopback was tried and does not substitute: playing the model's own `es.wav` through
-the speakers while the hook held the key produced a peak level of 0.011 against 0.163 for
-ordinary room noise. Capture requests `Role.Communications`, and that pipeline applies echo
-cancellation — Windows is removing the speaker signal on purpose. A real voice is the only way.
+**Verified in CI only.** Parakeet Ultra loads and transcribes on the pinned sherpa-onnx 1.13.5
+through the app's own transcriber, on a `windows-latest` runner (see
+[the model doc](../docs/PARAKEET-WINDOWS.md#ultra-vs-v3)). Live segments are covered by tests
+with fake audio: ordering, spacing, the tail, a queue at stop, a failed decode, held-key
+deferral, `LiveTyping` off, the journal and its recovery, forced cuts.
 
-Also still unverified, and harder to stage: the OS microphone-privacy block, and a device
-unplugged mid-capture.
+**Still unverified — it needs a person.** Live segments with a real voice in a real room:
+whether the pause thresholds cut where a listener would, and how phrase-by-phrase typing feels
+in a terminal. Ultra on the ThinkPad. Held-key deferral with a physical key. The OS
+microphone-privacy block, a device unplugged mid-capture, and recovery after a real crash.
+Acoustic loopback does not stand in for a voice: capture requests `Role.Communications`, whose
+echo cancellation removes the speaker's own signal (a peak of 0.011 against 0.163 for room noise
+when the model's `es.wav` was played through the speakers).
 
-**The next step is one short spoken utterance into Notepad.** Everything around it is now
-proven, so if that works, the app works.
+**The next step is a few spoken sentences, with pauses, into a terminal.**

@@ -15,20 +15,23 @@ whatever had focus. Two independent implementations:
 |---|---|---|
 | Language | Swift 6 | C# / .NET 10 |
 | UI | SwiftUI | Avalonia |
-| Speech | Apple `SpeechAnalyzer`, or Parakeet via FluidAudio | Parakeet v3 (multilingual) via sherpa-onnx |
+| Speech | Apple `SpeechAnalyzer`, or Parakeet via FluidAudio | Parakeet Ultra (multilingual; v3, v2 as fallbacks) via sherpa-onnx |
 | Location | repo root | `windows/` |
 
 **The macOS app works and is in daily use.**
 
-**The Windows app runs on real Windows hardware, but nobody has dictated with it yet.** On a
-physical machine — Lenovo ThinkPad, Core Ultra 7 165H, 32 GB RAM, Windows 11 build 26100,
-x64, .NET SDK 10.0.204 — the whole solution including `Murmur.Platform.Windows` builds at
-zero warnings with `-warnaserror`, `dotnet test Murmur.sln` is 112 passed / 0 failed,
-`--selftest` reports all 11 checks ok against the real platform layer, and Parakeet
-transcribes the model's English, Spanish, French and German test clips correctly. What has
-still never happened is a person holding the key and speaking into a microphone. Describe it
-that way — not as "working", not as "unfinished", and **not** as "never run on real
-hardware", which was true until this was measured and is now wrong.
+**The Windows app has been dictated with, on real hardware.** On a physical machine —
+Lenovo ThinkPad, Core Ultra 7 165H, 32 GB RAM, Windows 11 build 26100, x64 — the whole
+solution including `Murmur.Platform.Windows` built at zero warnings with `-warnaserror`, the
+tests passed, `--selftest` passed against the real platform layer, and Parakeet transcribed
+the model's English, Spanish, French and German test clips. Then, on 29 Sep 2026, the owner
+dictated: `%LOCALAPPDATA%\Murmur\murmur.log` records four spoken Spanish dictations of
+6.6 s, 13.3 s, 25.6 s and 79.4 s, each decoded and handed to `SendInput` with
+`injected=True`, and `transcripts.jsonl` holds the four texts. That was the v3 model and the
+one-dump-at-the-end engine. **Not yet tried by a person:** Parakeet Ultra on that machine
+(it is verified on a CI runner) and live segments with a real voice — see the last section.
+Don't describe it as "nobody has dictated with it", which was true until 29 Sep and is now
+wrong, nor as "never run on real hardware".
 
 ---
 
@@ -155,13 +158,18 @@ if the key-down is swallowed and the key-up escapes, the target app believes Ctr
 forever.
 
 **The model is multilingual and the search order encodes that.** The app looks for
-`models\parakeet-v3\` — 25 European languages, Spanish included — before falling back to
-`models\parakeet-v2\`, English-only, and it checks `%LOCALAPPDATA%\Murmur\` before the app
-folder for each. Variant-major on purpose: a stale English-only copy beside the executable
-must not shadow a multilingual one the user just installed. There is **no language setting**
-anywhere; the model identifies the language itself, and the sherpa-onnx configuration is
-identical for both variants. Don't add a locale field. Download routes — including a GitHub
-mirror for networks that block `huggingface.co` — are in `docs/PARAKEET-WINDOWS.md`.
+`models\parakeet-ultra\` first — Moondream's Parakeet Ultra, a post-training of v3 with the
+same graph, the same `tokens.txt` and the same 25 European languages, at a lower word error
+rate — then `models\parakeet-v3\`, then `models\parakeet-v2\`, English-only, and it checks
+`%LOCALAPPDATA%\Murmur\` before the app folder for each. Variant-major on purpose: an older
+copy beside the executable must not shadow a better one the user just installed. There is
+**no language setting** anywhere; the model identifies the language itself, and the
+sherpa-onnx configuration is identical for all three variants. Don't add a locale field.
+Ultra on the pinned sherpa-onnx 1.13.5 is verified by measurement, not assumed: the
+`Model bench` workflow runs `Murmur.HardwareCheck bench` on a Windows runner, through the app's
+own transcriber, and Ultra matched v3 on speed and memory there. Download routes — including a
+GitHub mirror for networks that block `huggingface.co` — the measurements, and the CC-BY-4.0
+attribution Ultra needs (Moondream and NVIDIA) are in `docs/PARAKEET-WINDOWS.md`.
 
 **Performance numbers in old comments are wrong.** Measured on a Core Ultra 7 165H with v3
 int8: **6–8× real time**, not 40×; **~725 MB resident**, not ~2 GB; **7.5–10 s model load**,
@@ -189,6 +197,40 @@ Win32 call into a build error.
 **CI is the only place the Windows code is compiled.** Warnings are errors and the analyzers
 are strict on purpose. `--no-incremental` is mandatory: Roslyn does not re-emit analyzer
 warnings on a cached build, so without it the gate proves nothing.
+
+**`0x800711C7 An Application Control policy has blocked this file`** on a Windows machine is
+Smart App Control (or WDAC) refusing an unsigned binary: `Avalonia.Build.Tasks.dll` during a
+build, a freshly built `Murmur.*.dll` when tests load it, or the installed `Murmur.App.exe`.
+It is the machine's policy, not the code, and changing it is the owner's decision — never an
+agent's. The projects without Avalonia still compile there, so `Murmur.Core.Tests` builds as a
+compile check; running tests and publishing happen in CI, which uploads the whole publish
+folder as the `Murmur-win-x64` artifact.
+
+**Live segments: text is typed at each pause, not dumped at the end.** While recording,
+`LiveSegmenter` (Murmur.Core) cuts the audio where the speaker pauses — energy against an
+adaptive noise floor, the measure `AudioSegmenter` uses, with exact-zero windows counted as
+quiet but never fed to the floor; ~600 ms of quiet after at least
+~1.5 s of speech; a forced cut at the quietest point once a segment reaches 15 s. One
+sequential worker in `DictationEngine` decodes each segment with the same offline model,
+corrects it, appends it to the crash journal and types it, strictly in order; stopping
+flushes the tail, waiting at most 2 s (`CaptureStopGrace`) for capture to end and refusing any
+chunk that arrives after the flush. The rules that keep it safe, each pinned by a test in `LiveSegmentTests`:
+
+- **Append only.** No backspaces, nothing revised; one space before every phrase after the
+  first non-empty one; an empty phrase types nothing, not even the space.
+- **Journal before typing.** `IDictationJournal` (`DictationJournal`, `%LOCALAPPDATA%\Murmur\dictation.journal`)
+  holds the dictation in progress; a normal finish deletes it, and the next start moves an
+  orphan into the history as a `Recovered` record. A crash loses at most the phrase being spoken.
+- **A held key defers typing to its release** — typing under a held key reaches the focused
+  app as key+characters. Phrases are still decoded and journaled live. The Win+Shift+D toggle
+  and RECORD type live. `LiveTyping` off types the whole dictation once, at the end.
+- **The dictionary runs per phrase.** A multi-word trigger split by a pause does not fire;
+  that is accepted, and the vectors are unchanged.
+- **`Completed` is raised once**, at the end, with exactly the concatenation of what was typed.
+
+The capture loop never waits on decoding: segmenting is an energy sum per 20 ms, and closed
+segments go to an unbounded queue. Don't move the segmenter into the platform layer, and don't
+"fix" the absence of word-by-word preview — it is deliberately one model at final quality.
 
 ---
 
@@ -219,15 +261,19 @@ lookahead, `\p{L}`, and `$1`–`$9` in replacements. Nothing else.
 
 ## What no amount of CI can verify
 
-On Windows, nobody has yet held the key and spoken. Build, tests, `--selftest` and
-file-based transcription are all now verified on a real machine; these are not:
+**Verified by a person on Windows** (the 29 Sep log above): a real voice through the real
+microphone, Parakeet v3 decoding it, and `SendInput` reporting success into the focused app,
+for utterances from 6.6 s to 79.4 s.
 
-- Text injection landing in a foreground app — runners have an interactive desktop but
-  cannot take the foreground.
-- A real microphone: format negotiation, the OS privacy block, unplugging mid-capture.
-  Parakeet is verified on WAV files, not on live capture.
-- The keyboard hook firing on a physical keypress.
+**Not yet verified by a person**, and nothing in CI can do it:
 
-Everything those feed into is behind an interface and tested with fakes, and `--selftest`
-confirms each binding constructs. Constructing is not using. **The remaining step is a single
-short spoken dictation into Notepad.**
+- **Live segments with a real voice** — whether ~600 ms pauses and the adaptive noise floor
+  cut real speech where a listener would, in the owner's room and microphone, and how
+  phrase-by-phrase typing behaves in a terminal. Everything around it is tested with fakes.
+- **Parakeet Ultra on the owner's machine.** It loads and transcribes on a CI runner through
+  the app's own transcriber; it has not dictated on the ThinkPad.
+- **Held-key deferral with a physical key**, the OS microphone-privacy block, unplugging
+  mid-capture, and a real crash being recovered from the journal.
+
+**The next step is a few spoken sentences, with pauses, into a terminal** — once the owner
+has decided how the CI-built app may run on his machine.

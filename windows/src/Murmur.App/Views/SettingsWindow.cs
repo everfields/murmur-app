@@ -134,6 +134,10 @@ public sealed class SettingsWindow : Window
                 {
                     Toggle("Type transcripts into the focused app", _settings.Data.InjectText,
                         v => Save(_settings.Data with { InjectText = v })),
+                    Toggle("Type each phrase at the pause, while still recording", _settings.Data.LiveTyping,
+                        v => Save(_settings.Data with { LiveTyping = v })),
+                    Note("Off: the whole dictation is typed once, when recording stops. With a held "
+                       + "key, phrases always wait for the key to be released."),
                     Toggle("Keep a transcript history", _settings.Data.KeepHistory,
                         v => Save(_settings.Data with { KeepHistory = v })),
                 },
@@ -178,7 +182,7 @@ public sealed class SettingsWindow : Window
                 ? $"Loaded from {located}"
                 : $"Transcribes {variant.Languages}.\nLoaded from {located}")
             : Note("Windows has no built-in speech engine equivalent to Apple's, so Murmur "
-                 + "cannot transcribe until the Parakeet model is downloaded (~661 MB). "
+                 + "cannot transcribe until the Parakeet Ultra model is downloaded (~670 MB). "
                  + "See docs/PARAKEET-WINDOWS.md. Expected in:\n"
                  + string.Join("\n", ParakeetTranscriber.DefaultSearchPaths()));
 
@@ -191,11 +195,11 @@ public sealed class SettingsWindow : Window
         {
             section.Children.Add(new TextBlock
             {
-                Text = "Dictating in Spanish — or any language other than English — needs the "
-                     + "multilingual Parakeet v3 model. Install it to "
+                Text = "Dictating in Spanish — or any language other than English — needs a "
+                     + "multilingual model: Parakeet Ultra. Install it to "
                      + Path.Combine(
                          Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                         "Murmur", "models", "parakeet-v3")
+                         "Murmur", "models", ParakeetTranscriber.Variants[0].Folder)
                      + " and it will be picked up in preference to this one.",
                 FontFamily = Tokens.Fonts.Grotesque,
                 FontSize = Tokens.Fonts.Label,

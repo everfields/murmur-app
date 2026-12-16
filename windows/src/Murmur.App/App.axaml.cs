@@ -2,6 +2,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using Avalonia.Threading;
+using Murmur.Abstractions;
 using Murmur.App.Views;
 
 namespace Murmur.App;
@@ -9,8 +11,16 @@ namespace Murmur.App;
 /// <summary>The application.</summary>
 public partial class App : Application
 {
+    private readonly IAppInstance? _instance;
+    private bool _shuttingDown;
     private Composition? _composition;
     private MainWindow? _main;
+
+    /// <summary>Creates the app for previews and tests.</summary>
+    public App() : this(null) { }
+
+    /// <summary>Creates the app with repeated-launch activation support.</summary>
+    public App(IAppInstance? instance) => _instance = instance;
 
     /// <inheritdoc />
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
@@ -21,8 +31,9 @@ public partial class App : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             _composition = Composition.Create();
-            _main = new MainWindow(_composition);
+            _main = new MainWindow(_composition) { HideOnClose = true };
             desktop.MainWindow = _main;
+            _instance?.ListenForActivation(() => Dispatcher.UIThread.Post(ShowMain));
 
             // Closing the window leaves Murmur running in the tray — the hotkey still works,
             // which is the whole point of a dictation app. Quit is explicit, from the tray
@@ -34,6 +45,7 @@ public partial class App : Application
             // machine feel broken until it is rebooted.
             desktop.ShutdownRequested += (_, _) =>
             {
+                _shuttingDown = true;
                 _composition?.DisposeAsync().AsTask().GetAwaiter().GetResult();
                 _composition = null;
             };
@@ -60,7 +72,7 @@ public partial class App : Application
 
     private void ShowMain()
     {
-        if (_main is null) return;
+        if (_main is null || _shuttingDown) return;
 
         _main.Show();
         _main.WindowState = WindowState.Normal;

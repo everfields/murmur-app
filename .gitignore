@@ -17,8 +17,9 @@
 .vs/
 artifacts/
 
-# Local ASR model weights. Large, redistributed under their own license, and every
-# platform fetches them itself — see docs/PARAKEET-WINDOWS.md.
+# Local ASR model weights (Parakeet Ultra / v3 / v2 on Windows). Large, redistributed under
+# their own license (CC-BY-4.0), and every platform fetches them itself — see
+# docs/PARAKEET-WINDOWS.md.
 models/
 *.onnx
 *.nemo
