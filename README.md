@@ -8,9 +8,10 @@ Branding and the LLM cleanup tier are the next passes.
 
 **There is a Windows port** under [`windows/`](windows/README.md) — a separate C#/Avalonia
 implementation sharing only the dictionary contract. It builds, tests and self-tests on real
-Windows hardware; nobody has dictated with it yet. Windows has no `SpeechAnalyzer`, so it
-runs Parakeet v3 (multilingual, 25 European languages) through sherpa-onnx, which has to be
-downloaded first: [`docs/PARAKEET-WINDOWS.md`](docs/PARAKEET-WINDOWS.md).
+Windows hardware, and the owner has dictated with it (v3 model, 29 Sep 2026); live segments and
+Parakeet Ultra have not yet been tried with a voice. Windows has no `SpeechAnalyzer`, so it
+runs Parakeet Ultra (multilingual, 25 European languages; v3 and v2 as fallbacks) through
+sherpa-onnx, which has to be downloaded first: [`docs/PARAKEET-WINDOWS.md`](docs/PARAKEET-WINDOWS.md).
 
 ---
 

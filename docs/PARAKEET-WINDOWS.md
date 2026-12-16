@@ -18,8 +18,8 @@ the sherpa-onnx project, run through [sherpa-onnx](https://github.com/k2-fsa/she
 | | |
 |---|---|
 | Working set once loaded | **~725 MB** — see [Memory](#memory) |
-| Model load | **7.5–10 s** on a Core Ultra 7 165H (v3), 1.6–1.8 s on a CI runner (both), once per process launch — see [Speed](#speed) |
-| Speed | **~6–8× real time** on a Core Ultra 7 165H (v3); Ultra and v3 measure the same on a CI runner — see [Speed](#speed) |
+| Model load | **7.5–10 s** on a Core Ultra 7 165H (v3), **2.9–3.9 s** on a Core i9-11900K desktop (both), 1.6–1.8 s on a CI runner (both), once per process launch — see [Speed](#speed) |
+| Speed | **~6–8× real time** on a Core Ultra 7 165H (v3), **~13–15×** on a Core i9-11900K desktop (both); Ultra and v3 measure the same on the desktop and on a CI runner — see [Speed](#speed) |
 | Network | Needed **once**, for the download. Transcription is fully offline. |
 | Licence | Model weights **CC-BY-4.0**; sherpa-onnx **Apache-2.0**. Commercial use permitted with attribution — see [Licence](#licence). |
 
@@ -49,8 +49,8 @@ prefers a multilingual model, and the search order below gives Ultra precedence 
 installed. v3 stays supported as a fallback, and a machine that already has it needs no change.
 
 **Verified on sherpa-onnx 1.13.5, the version the app pins:** Ultra loads and transcribes
-through the app's own `ParakeetTranscriber` on a Windows x64 runner — see [Speed](#speed) for
-the measurement and the environment.
+through the app's own `ParakeetTranscriber` on a Windows x64 runner and on the owner's
+Core i9-11900K desktop — see [Speed](#speed) for the measurements and the environments.
 
 The encoder — where nearly all the compute and nearly all the bytes go — is the same size in
 every variant. What the bigger vocabulary costs is the two small files:
@@ -340,7 +340,10 @@ sherpa-onnx native libraries, and it needs no microphone, no permissions and no 
 All four transcribed correctly here on the v3 model with the configuration in
 [For a coding agent](#for-a-coding-agent), unchanged between languages. On a CI runner, through
 `Murmur.HardwareCheck bench`, Ultra got all four right too; on the same resampled clips v3 dropped
-one word of the Spanish ("…qué puedes hacer ~~tú~~ por tu país"). One clip is an anecdote, not
+one word of the Spanish ("…qué puedes hacer ~~tú~~ por tu país"). On the Core i9-11900K desktop
+(16 Dec 2026, Ultra's own `test_wavs/`) both models got all four, and the only difference was
+one accent in the Spanish: Ultra wrote "No preguntes **qué** puede hacer…", v3 "**que**", in
+both rounds. One clip is an anecdote, not
 an accuracy measurement — the word error rates above are. If English comes back clean and
 Spanish does not, you have the v2 model in a multilingual model's folder.
 
@@ -361,13 +364,19 @@ design, because reloading it costs the better part of ten seconds.
 **Ultra costs the same.** Measured side by side on a CI runner (environment under
 [Ultra against v3](#ultra-vs-v3)): 727–728 MB after load for Ultra, 728–729 MB for v3, and a
 peak of 1,166–1,172 MB for both after decoding an 18.9 s clip. Same graph, same footprint.
+On the Core i9-11900K desktop (16 Dec 2026) the resident figure matched again — 729 MB after load
+for Ultra, 728 MB for v3 — but the peak after the 18.9 s clip did not: **1,170 MB for Ultra
+against 988–989 MB for v3**, the same in both rounds. Ultra's transcript of that clip was also
+much longer (see [Ultra against v3](#ultra-vs-v3)); that it explains the gap is a guess, not a
+measurement.
 
 An earlier figure of ~2 GB for a short utterance circulated in this document. It was not
 reproduced on this machine and has been replaced by the numbers above.
 
 | Audio | Peak RAM | |
 |---|---|---|
-| Dictation-length utterances | **808 MB** | measured, v3, this machine |
+| Dictation-length utterances | **808 MB** | measured, v3, Core Ultra 7 165H |
+| One 18.9 s clip | **989 MB** v3, **1,170 MB** Ultra | measured, Core i9-11900K desktop |
 | 60 s | 2.5 GB | **not re-measured** on this hardware |
 | 300 s | 4.3 GB | **not re-measured** on this hardware |
 
@@ -397,7 +406,7 @@ this dictating normally. It matters if you ever point the app at a long recordin
 
 ## <a id="speed"></a>Speed, hardware and acceleration
 
-All figures below, except [Ultra against v3](#ultra-vs-v3), were measured on **one machine** — Lenovo ThinkPad, Intel Core Ultra 7 165H
+All figures below, until [Ultra against v3](#ultra-vs-v3), were measured on **one machine** — Lenovo ThinkPad, Intel Core Ultra 7 165H
 (16 cores / 22 logical), 32 GB RAM, Windows 11 26100, x64 — with the v3 int8 model. Your
 numbers will differ; the shape of the results is the transferable part.
 
@@ -437,9 +446,40 @@ this CPU eight was the fastest configuration tested.
 ### <a id="ultra-vs-v3"></a>Ultra against v3
 
 Measured with `Murmur.HardwareCheck bench` — the app's own `ParakeetTranscriber`, its exact
-configuration, 4 threads, and the pinned **sherpa-onnx 1.13.5** — by the
-[Model bench workflow](../.github/workflows/model-bench.yml), because this machine's
-application-control policy blocks locally built binaries. **Environment: a GitHub Actions
+configuration, 4 threads, and the pinned **sherpa-onnx 1.13.5** — on two machines.
+
+**The owner's desktop, 16 Dec 2026: ASUS desktop, Intel Core i9-11900K (8 cores / 16
+logical), 64 GB RAM, Windows 11 build 26300, x64, .NET SDK 10.0.401.** This is a different machine from
+the ThinkPad above. `Murmur.HardwareCheck` built in Release, run directly, the same procedure
+as the workflow below: two alternating rounds (v3 then Ultra), one process per model per round,
+Ultra's own `test_wavs/` resampled to 16 kHz, median of three warm runs after one warm-up,
+real-time factor:
+
+| Clip | Ultra, round 1 / 2 | v3, round 1 / 2 |
+|---|---|---|
+| `en` 3.85 s | 13.7× / 13.4× | 13.6× / 13.9× |
+| `es` 5.33 s | 14.0× / 14.2× | 14.5× / 14.6× |
+| `fr` 4.97 s | 13.9× / 13.7× | 14.3× / 14.6× |
+| `de` 2.75 s | 14.0× / 13.0× | 13.9× / 13.2× |
+| all four joined, 18.89 s | 14.2× / 14.7× | 14.7× / 14.8× |
+| Model load | 3.09 s / 3.05 s | 3.22 s / 2.92 s |
+| Working set after load | 729 MB / 729 MB | 728 MB / 728 MB |
+| Peak working set | 1,170 MB / 1,170 MB | 989 MB / 988 MB |
+
+**Same speed: about 13–15× real time for both**, and the round-to-round spread is as large as
+the gap between the models. A five-second phrase decodes in under 0.4 s. The model files had
+been read moments earlier, so these loads are from a warm file cache. The first Ultra load of the
+session, from `Murmur.HardwareCheck model`, took 3.9 s with a 720 MB working set. All four
+single-language clips came back correct from both models. The one difference was the accent
+on "qué" in the Spanish, which Ultra got and v3 did not. On the joined clip v3 returned only
+the English sentence, and Ultra returned the second English half plus the Spanish and French.
+
+This was the first local run on this desktop. Until 16 Dec 2026, Smart App Control was on
+here and blocked every locally built binary with `0x800711C7`, so the earlier bench ran in CI.
+The owner turned Smart App Control off on 16 Dec 2026.
+
+**A CI runner, earlier**, by the
+[Model bench workflow](../.github/workflows/model-bench.yml). **Environment: a GitHub Actions
 `windows-latest` runner — AMD EPYC 9V45, 2 cores / 4 logical processors, 16 GB RAM, Windows
 10.0.26100, x64** — not the ThinkPad above, so compare these with each other, not with the
 table above. Two alternating rounds, one process per model per round, the v3 package's four
@@ -456,8 +496,9 @@ table above. Two alternating rounds, one process per model per round, the v3 pac
 **The difference is runner noise, not the model**: v3's two rounds disagree with each other by
 more than either disagrees with Ultra, and Ultra is the same ONNX graph with different weights,
 so it does the same arithmetic. Load time on the runner is far below the ThinkPad's 7.5–10 s,
-almost certainly because the files were already in the runner's cache; it was not re-measured
-on the ThinkPad for Ultra.
+almost certainly because the files were already in the runner's cache. It was not re-measured
+on the ThinkPad for Ultra; the desktop figures above are the first Ultra numbers on a physical
+machine.
 
 The bench also decodes the four clips joined into one 18.9 s, four-language clip. Both models
 drop whole languages from it — a code-switching artefact of the test, not a dictation case —
