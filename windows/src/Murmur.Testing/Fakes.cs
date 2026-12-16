@@ -42,26 +42,37 @@ public sealed class FakeAudioCapture : IAudioCapture
     public static FakeAudioCapture Silence(double seconds) =>
         new(new float[(int)(seconds * AudioChunk.SampleRate)]);
 
-    /// <summary>
-    /// Generates speech-like and silent stretches in sequence: a tone at each part's amplitude,
-    /// or digital silence where the amplitude is zero.
-    /// </summary>
-    /// <param name="parts">Each part's length in seconds and its amplitude.</param>
-    public static FakeAudioCapture Pattern(params (double Seconds, float Amplitude)[] parts) =>
-        new(PatternSamples(parts));
+    /// <summary>Plays <paramref name="parts"/> in sequence.</summary>
+    public static FakeAudioCapture Pattern(params Sound[] parts) => new(PatternSamples(parts));
 
     /// <summary>The samples <see cref="Pattern"/> plays.</summary>
-    public static float[] PatternSamples(params (double Seconds, float Amplitude)[] parts)
+    public static float[] PatternSamples(params Sound[] parts)
     {
         ArgumentNullException.ThrowIfNull(parts);
 
         var samples = new List<float>();
-        foreach (var (seconds, amplitude) in parts)
+        var noise = 0x2545F491u;
+        foreach (var part in parts)
         {
-            var count = (int)(seconds * AudioChunk.SampleRate);
+            var count = (int)(part.Seconds * AudioChunk.SampleRate);
             for (var i = 0; i < count; i++)
             {
-                samples.Add(amplitude * MathF.Sin(2 * MathF.PI * 440 * i / AudioChunk.SampleRate));
+                switch (part.Kind)
+                {
+                    case SoundKind.Tone:
+                        samples.Add(part.Level * MathF.Sin(2 * MathF.PI * 440 * i / AudioChunk.SampleRate));
+                        break;
+                    case SoundKind.Noise:
+                        // Deterministic xorshift, uniform in [-2L, 2L]: mean absolute value L.
+                        noise ^= noise << 13;
+                        noise ^= noise >> 17;
+                        noise ^= noise << 5;
+                        samples.Add(part.Level * ((4f * noise / uint.MaxValue) - 2f));
+                        break;
+                    default:
+                        samples.Add(0f);
+                        break;
+                }
             }
         }
 
@@ -105,6 +116,35 @@ public sealed class FakeAudioCapture : IAudioCapture
 
     /// <inheritdoc />
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+}
+
+/// <summary>What a stretch of fake audio sounds like.</summary>
+public enum SoundKind
+{
+    /// <summary>Exact zeros, as a device delivers while starting, muted or dropping out.</summary>
+    Zeros,
+
+    /// <summary>A steady 440 Hz tone: speech, as far as an energy detector can tell.</summary>
+    Tone,
+
+    /// <summary>Broadband noise: a room with nobody speaking.</summary>
+    Noise,
+}
+
+/// <summary>One stretch of fake audio.</summary>
+/// <param name="Seconds">How long it lasts.</param>
+/// <param name="Level">Peak amplitude for a tone; mean absolute amplitude for noise.</param>
+/// <param name="Kind">What it sounds like.</param>
+public readonly record struct Sound(double Seconds, float Level, SoundKind Kind)
+{
+    /// <summary>A tone at <paramref name="amplitude"/>.</summary>
+    public static Sound Tone(double seconds, float amplitude) => new(seconds, amplitude, SoundKind.Tone);
+
+    /// <summary>Room noise whose mean absolute amplitude is <paramref name="level"/>.</summary>
+    public static Sound Noise(double seconds, float level) => new(seconds, level, SoundKind.Noise);
+
+    /// <summary>Digital silence.</summary>
+    public static Sound Zeros(double seconds) => new(seconds, 0f, SoundKind.Zeros);
 }
 
 /// <summary>A hotkey you press from a test.</summary>

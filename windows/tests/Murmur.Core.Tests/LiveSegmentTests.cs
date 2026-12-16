@@ -12,16 +12,19 @@ namespace Murmur.CoreTests;
 /// Live segments: text typed phrase by phrase while recording continues.
 /// </summary>
 /// <remarks>
-/// The fake audio is built from tone and digital-silence stretches. Every pattern opens with a
-/// short silence, as real capture does while the device starts, which gives the segmenter's
-/// noise floor somewhere to start from.
+/// The fake audio is built from tone and low-noise stretches, the way a real room sounds: a
+/// microphone never delivers exact zeros between words, and exact zeros are deliberately not a
+/// noise measurement for the segmenter. Every pattern opens with a little room noise.
 /// </remarks>
 public sealed class LiveSegmentTests
 {
-    private static readonly (double, float) Lead = (0.2, 0f);
-    private static readonly (double, float) Phrase = (2.0, 0.5f);
-    private static readonly (double, float) Pause = (0.8, 0f);
-    private static readonly (double, float) Short = (1.0, 0.5f);
+    /// <summary>A quiet room: mean absolute amplitude ~−60 dBFS.</summary>
+    internal const float Hiss = 0.001f;
+
+    private static readonly Sound Lead = Sound.Noise(0.2, Hiss);
+    private static readonly Sound Phrase = Sound.Tone(2.0, 0.5f);
+    private static readonly Sound Pause = Sound.Noise(0.8, Hiss);
+    private static readonly Sound Short = Sound.Tone(1.0, 0.5f);
 
     private static DictationEngine Build(
         IAudioCapture capture,
@@ -293,7 +296,7 @@ public sealed class LiveSegmentTests
     {
         var key = new FakeHotkeySource { IsToggle = true };
         var transcriber = new FakeTranscriber("words");
-        var capture = FakeAudioCapture.Pattern(Lead, (32.0, 0.5f));
+        var capture = FakeAudioCapture.Pattern(Lead, Sound.Tone(32.0, 0.5f));
         await using var engine = Build(capture, key, transcriber, new RecordingTextInjector());
 
         key.Press();
@@ -331,6 +334,86 @@ public sealed class LiveSegmentTests
     }
 
     [Fact]
+    public async Task A_capture_that_ignores_cancellation_cannot_hold_the_engine()
+    {
+        var key = new FakeHotkeySource { IsToggle = true };
+        var injector = new RecordingTextInjector();
+        var capture = new StubbornCapture(FakeAudioCapture.PatternSamples(Lead, Phrase, Pause, Short));
+        await using var engine = Build(capture, key, new FakeTranscriber("one", "tail", "late"), injector);
+
+        key.Press();
+        await capture.Drained.Task;
+        await WaitUntil(() => injector.Injected.Count == 1, "the first phrase");
+
+        key.Press();
+        await WaitForIdle(engine);
+        injector.Injected.ShouldBe(["one", " tail"], "the tail is typed even though capture never ended");
+
+        // The stuck device finally delivers one more chunk of speech. It belongs to a dictation
+        // that is over: it must not be segmented, decoded, typed, or move the meter.
+        capture.Release.SetResult();
+        await capture.LateDelivered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await Task.Delay(100);
+
+        injector.Injected.ShouldBe(["one", " tail"]);
+        engine.State.ShouldBe(DictationState.Idle);
+
+        // And the next dictation is its own.
+        key.Press();
+        engine.State.ShouldBe(DictationState.Recording);
+        key.Press();
+        await WaitForIdle(engine);
+    }
+
+    /// <summary>Plays its samples, then ignores cancellation until released.</summary>
+    private sealed class StubbornCapture(float[] samples) : IAudioCapture
+    {
+        private int _runs;
+
+        public TaskCompletionSource Drained { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource LateDelivered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public bool IsCapturing => false;
+
+        public async IAsyncEnumerable<AudioChunk> CaptureAsync(
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            // Only the first dictation gets the stubborn device; later ones end on cancellation.
+            if (Interlocked.Increment(ref _runs) > 1)
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+                yield break;
+            }
+
+            for (var offset = 0; offset < samples.Length; offset += 160)
+            {
+                yield return new AudioChunk(samples.AsMemory(offset, Math.Min(160, samples.Length - offset)).ToArray());
+                await Task.Yield();
+            }
+
+            Drained.TrySetResult();
+
+            // Deliberately not observing the token: this is the device being tested for.
+            await Release.Task;
+
+            try
+            {
+                yield return new AudioChunk(FakeAudioCapture.PatternSamples(Sound.Tone(2.0, 0.5f)));
+            }
+            finally
+            {
+                // Runs whether the engine reads on or breaks off and disposes the enumerator.
+                LateDelivered.TrySetResult();
+            }
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    [Fact]
     public async Task Each_committed_phrase_is_announced_with_its_index()
     {
         var key = new FakeHotkeySource { IsToggle = true };
@@ -351,6 +434,10 @@ public sealed class LiveSegmentTests
 /// <summary>Where the live segmenter cuts.</summary>
 public sealed class LiveSegmenterTests
 {
+    private const float Hiss = LiveSegmentTests.Hiss;
+
+    /// <summary>A room noisier than <see cref="LiveSegmenter.MinSpeechLevel"/> (~−48 dBFS).</summary>
+    private const float NoisyRoom = 0.004f;
     private static int Samples(double seconds) => (int)(seconds * AudioChunk.SampleRate);
 
     /// <summary>Feeds in 10 ms chunks, the way capture does.</summary>
@@ -369,7 +456,7 @@ public sealed class LiveSegmenterTests
     [Fact]
     public void A_pause_after_enough_speech_closes_a_segment_at_the_end_of_the_pause()
     {
-        var (closed, _) = Run(FakeAudioCapture.PatternSamples((0.2, 0f), (2.0, 0.5f), (0.7, 0f)));
+        var (closed, _) = Run(FakeAudioCapture.PatternSamples(Sound.Noise(0.2, Hiss), Sound.Tone(2.0, 0.5f), Sound.Noise(0.7, Hiss)));
 
         closed.ShouldHaveSingleItem().Length.ShouldBe(
             Samples(0.2 + 2.0) + Samples(LiveSegmenter.PauseMilliseconds / 1000.0));
@@ -378,7 +465,7 @@ public sealed class LiveSegmenterTests
     [Fact]
     public void Too_little_speech_never_closes_on_a_pause()
     {
-        var (closed, tail) = Run(FakeAudioCapture.PatternSamples((0.2, 0f), (1.0, 0.5f), (2.0, 0f)));
+        var (closed, tail) = Run(FakeAudioCapture.PatternSamples(Sound.Noise(0.2, Hiss), Sound.Tone(1.0, 0.5f), Sound.Noise(2.0, Hiss)));
 
         closed.ShouldBeEmpty();
         tail.ShouldNotBeNull().Length.ShouldBe(Samples(3.2));
@@ -387,7 +474,7 @@ public sealed class LiveSegmenterTests
     [Fact]
     public void A_short_breath_does_not_close_a_segment()
     {
-        var (closed, _) = Run(FakeAudioCapture.PatternSamples((0.2, 0f), (2.0, 0.5f), (0.3, 0f), (2.0, 0.5f)));
+        var (closed, _) = Run(FakeAudioCapture.PatternSamples(Sound.Noise(0.2, Hiss), Sound.Tone(2.0, 0.5f), Sound.Noise(0.3, Hiss), Sound.Tone(2.0, 0.5f)));
 
         closed.ShouldBeEmpty();
     }
@@ -396,18 +483,58 @@ public sealed class LiveSegmenterTests
     public void Long_speech_is_cut_at_the_quietest_point_before_the_limit()
     {
         // A 100 ms dip at 12.2 s — too short to be a pause, but the quietest place to cut.
-        var (closed, _) = Run(FakeAudioCapture.PatternSamples((0.2, 0f), (12.0, 0.5f), (0.1, 0f), (8.0, 0.5f)));
+        var (closed, _) = Run(FakeAudioCapture.PatternSamples(Sound.Noise(0.2, Hiss), Sound.Tone(12.0, 0.5f), Sound.Zeros(0.1), Sound.Tone(8.0, 0.5f)));
 
         var first = closed.ShouldHaveSingleItem().Length;
         first.ShouldBeGreaterThanOrEqualTo(Samples(12.2));
         first.ShouldBeLessThanOrEqualTo(Samples(12.3));
     }
 
+    /// <summary>Two phrases in a noisy room, each followed by a noise-only pause.</summary>
+    private static Sound[] NoisyRoomPhrases(params Sound[] before) =>
+    [
+        .. before,
+        Sound.Noise(0.3, NoisyRoom), Sound.Tone(2.0, 0.5f),
+        Sound.Noise(0.7, NoisyRoom), Sound.Tone(2.0, 0.5f),
+        Sound.Noise(0.7, NoisyRoom),
+    ];
+
+    [Fact]
+    public void Leading_digital_silence_does_not_pin_the_noise_floor_at_zero()
+    {
+        // Exact zeros first, as WASAPI delivers while the device starts. Were they a noise
+        // measurement, the floor would sit at zero, the room's noise would pass for speech, and
+        // neither pause would ever close a segment.
+        var (closed, tail) = Run(FakeAudioCapture.PatternSamples(NoisyRoomPhrases(Sound.Zeros(0.5))));
+
+        closed.Select(c => c.Length).ShouldBe([Samples(0.5 + 0.3 + 2.0 + 0.6), Samples(0.1 + 2.0 + 0.6)]);
+        tail.ShouldNotBeNull().Length.ShouldBe(Samples(0.1));
+    }
+
+    [Fact]
+    public void Without_leading_zeros_the_same_room_cuts_at_the_same_pauses()
+    {
+        var (closed, tail) = Run(FakeAudioCapture.PatternSamples(NoisyRoomPhrases()));
+
+        closed.Select(c => c.Length).ShouldBe([Samples(0.3 + 2.0 + 0.6), Samples(0.1 + 2.0 + 0.6)]);
+        tail.ShouldNotBeNull().Length.ShouldBe(Samples(0.1));
+    }
+
+    [Fact]
+    public void Digital_silence_still_counts_towards_a_pause()
+    {
+        // A device that drops out mid-dictation: the zeros are silence, just not a measurement.
+        var (closed, _) = Run(FakeAudioCapture.PatternSamples(
+            Sound.Noise(0.2, NoisyRoom), Sound.Tone(2.0, 0.5f), Sound.Zeros(0.7)));
+
+        closed.ShouldHaveSingleItem().Length.ShouldBe(Samples(0.2 + 2.0 + 0.6));
+    }
+
     [Fact]
     public void Cutting_loses_no_samples()
     {
         var audio = FakeAudioCapture.PatternSamples(
-            (0.2, 0f), (2.0, 0.5f), (0.8, 0f), (20.0, 0.5f), (0.9, 0f), (1.7, 0.5f), (0.4, 0f));
+            Sound.Noise(0.2, Hiss), Sound.Tone(2.0, 0.5f), Sound.Noise(0.8, Hiss), Sound.Tone(20.0, 0.5f), Sound.Noise(0.9, Hiss), Sound.Tone(1.7, 0.5f), Sound.Noise(0.4, Hiss));
         var (closed, tail) = Run(audio);
 
         closed.Count.ShouldBeGreaterThanOrEqualTo(3);

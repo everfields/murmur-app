@@ -62,6 +62,19 @@ public sealed class LiveSegmenter
     /// </summary>
     public const double NoiseFloorRiseSeconds = 60;
 
+    /// <summary>
+    /// Mean absolute amplitude at or below which a window is digital silence (−120 dBFS) — exact
+    /// zeros from a device starting up, muted or dropping out. No real microphone is this
+    /// quiet: even a 24-bit converter's noise sits orders of magnitude higher.
+    /// </summary>
+    /// <remarks>
+    /// Such a window counts as silence for the pause run but is not a noise measurement. If it
+    /// fed the floor, the floor would fall to zero, the speech threshold would collapse to
+    /// <see cref="MinSpeechLevel"/>, and in any room noisier than that every pause would read
+    /// as speech for the rest of the dictation — only forced cuts, never a pause.
+    /// </remarks>
+    public const double DigitalSilenceLevel = 1e-6;
+
     private const int Window = AudioSegmenter.EnergyWindow;
     private const int PauseWindows = PauseMilliseconds * AudioChunk.SampleRate / 1000 / Window;
     private const int MinSpeechWindows = (int)(MinSpeechSeconds * AudioChunk.SampleRate) / Window;
@@ -124,6 +137,12 @@ public sealed class LiveSegmenter
     private void Classify(ReadOnlySpan<float> window)
     {
         var energy = AudioSegmenter.Energy(window);
+
+        if (energy <= DigitalSilenceLevel)
+        {
+            _silentRun++;
+            return;
+        }
 
         // Windows carried over from before a forced cut were already counted into the floor.
         if (_classified >= _floorSeen)

@@ -59,6 +59,13 @@ public sealed class DictationEngine : IAsyncDisposable
     /// <summary>How long disposal waits for a phrase being decoded before releasing the model.</summary>
     private static readonly TimeSpan DisposeGrace = TimeSpan.FromSeconds(10);
 
+    /// <summary>
+    /// How long stopping waits for the capture loop to end after cancellation. Capture is the
+    /// one piece CI cannot exercise: a device whose enumerator ignores cancellation must cost a
+    /// trace line, not leave the engine in <see cref="DictationState.Transcribing"/> forever.
+    /// </summary>
+    private static readonly TimeSpan CaptureStopGrace = TimeSpan.FromSeconds(2);
+
     private readonly IAudioCapture _capture;
     private IHotkeySource _hotkey;
     private readonly ITranscriber _transcriber;
@@ -249,11 +256,14 @@ public sealed class DictationEngine : IAsyncDisposable
                 // already been zeroed.
                 if (session.Stopped) break;
 
-                session.Samples += chunk.Samples.Length;
-
                 // Cheap — an energy sum per 20 ms — so capture never waits on decoding: closed
                 // segments go to the worker's queue, which is unbounded, and this returns.
-                foreach (var segment in session.Segment(chunk.Samples.Span))
+                // Refused once the tail has been flushed: a late chunk must not start a segment
+                // nothing will ever decode.
+                if (!session.TrySegment(chunk.Samples.Span, out var closed)) break;
+
+                session.Samples += chunk.Samples.Length;
+                foreach (var segment in closed)
                 {
                     session.Segments.Writer.TryWrite(segment);
                 }
@@ -276,9 +286,14 @@ public sealed class DictationEngine : IAsyncDisposable
             _trace?.Invoke($"begin: capture loop ended after {chunks} chunk(s)");
 
             // Authoritative: this runs only once the capture loop has genuinely finished, so
-            // nothing can raise the level afterwards and leave the meter stuck.
-            Level = 0;
-            Changed?.Invoke(this, EventArgs.Empty);
+            // nothing can raise the level afterwards and leave the meter stuck. A loop that
+            // outlived its dictation leaves the level to whichever one is running now.
+            if (_session is null || ReferenceEquals(_session, session))
+            {
+                Level = 0;
+                Changed?.Invoke(this, EventArgs.Empty);
+            }
+
             session.CaptureDone.TrySetResult();
         }
     }
@@ -306,8 +321,18 @@ public sealed class DictationEngine : IAsyncDisposable
 
         try
         {
-            // The tail can only be taken once nothing else will feed the segmenter.
-            await session.CaptureDone.Task.ConfigureAwait(false);
+            // The tail is taken once nothing else will feed the segmenter — or, if the capture
+            // loop has not ended within the grace period, anyway: the flush closes the segmenter
+            // under its lock, so a chunk that arrives later is refused, not lost into a segment
+            // that is never decoded or carried into the next dictation.
+            try
+            {
+                await session.CaptureDone.Task.WaitAsync(CaptureStopGrace).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                _trace?.Invoke($"end: capture still running {CaptureStopGrace.TotalSeconds:0}s after stop; flushing without it");
+            }
 
             var tail = session.FlushSegmenter();
             _trace?.Invoke($"end: {session.Samples} samples captured ({session.Samples / (double)AudioChunk.SampleRate:0.00}s), tail {tail?.Length ?? 0}");
@@ -325,7 +350,9 @@ public sealed class DictationEngine : IAsyncDisposable
         }
         finally
         {
-            session.Dispose();
+            // A capture loop still running holds this session's token; its source is left for
+            // the collector rather than disposed underneath it.
+            if (session.CaptureDone.Task.IsCompleted) session.Dispose();
             _session = null;
             SetState(DictationState.Idle);
         }
@@ -543,6 +570,7 @@ public sealed class DictationEngine : IAsyncDisposable
     {
         private readonly LiveSegmenter _segmenter = new();
         private readonly Lock _segmenterLock = new();
+        private bool _flushed;
         private volatile bool _stopped;
         private volatile bool _abandoned;
 
@@ -590,14 +618,24 @@ public sealed class DictationEngine : IAsyncDisposable
         /// <summary>Whether a committed phrase may be typed the moment it is ready.</summary>
         public bool CanTypeNow => LiveTyping && (!heldKey || Stopped) && !Abandoned;
 
-        public IReadOnlyList<float[]> Segment(ReadOnlySpan<float> samples)
+        /// <summary>Feeds the segmenter, unless the tail has already been flushed.</summary>
+        public bool TrySegment(ReadOnlySpan<float> samples, out IReadOnlyList<float[]> closed)
         {
-            lock (_segmenterLock) return _segmenter.Add(samples);
+            lock (_segmenterLock)
+            {
+                closed = _flushed ? [] : _segmenter.Add(samples);
+                return !_flushed;
+            }
         }
 
+        /// <summary>Takes the tail and closes the segmenter for good.</summary>
         public float[]? FlushSegmenter()
         {
-            lock (_segmenterLock) return _segmenter.Flush();
+            lock (_segmenterLock)
+            {
+                _flushed = true;
+                return _segmenter.Flush();
+            }
         }
 
         public void Dispose() => Recording.Dispose();

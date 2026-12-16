@@ -208,11 +208,13 @@ folder as the `Murmur-win-x64` artifact.
 
 **Live segments: text is typed at each pause, not dumped at the end.** While recording,
 `LiveSegmenter` (Murmur.Core) cuts the audio where the speaker pauses — energy against an
-adaptive noise floor, the measure `AudioSegmenter` uses; ~600 ms of quiet after at least
+adaptive noise floor, the measure `AudioSegmenter` uses, with exact-zero windows counted as
+quiet but never fed to the floor; ~600 ms of quiet after at least
 ~1.5 s of speech; a forced cut at the quietest point once a segment reaches 15 s. One
 sequential worker in `DictationEngine` decodes each segment with the same offline model,
 corrects it, appends it to the crash journal and types it, strictly in order; stopping
-flushes the tail. The rules that keep it safe, each pinned by a test in `LiveSegmentTests`:
+flushes the tail, waiting at most 2 s (`CaptureStopGrace`) for capture to end and refusing any
+chunk that arrives after the flush. The rules that keep it safe, each pinned by a test in `LiveSegmentTests`:
 
 - **Append only.** No backspaces, nothing revised; one space before every phrase after the
   first non-empty one; an empty phrase types nothing, not even the space.

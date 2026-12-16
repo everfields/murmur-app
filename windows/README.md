@@ -177,14 +177,17 @@ natural pauses, decodes each phrase with the same model, and types it straight a
 
 - **A pause is ~600 ms of quiet after at least ~1.5 s of speech.** Quiet is judged by energy
   against a noise floor that adapts to the room — the measure `AudioSegmenter` already used —
-  so there is no second model and no new package. Shorter phrases wait for the next pause,
-  because a lone word decodes worse than the phrase around it.
+  so there is no second model and no new package. Exact zeros — a device starting up, muted
+  or dropping out — count as quiet but never as the room's noise level. Shorter phrases wait
+  for the next pause, because a lone word decodes worse than the phrase around it.
 - **Speech that runs 15 s without a pause is cut at its quietest point** in the last 4 s; the
   model's own guidance is 15–20 s chunks split at silences.
 - **Each phrase is final.** It is not a word-by-word preview: one offline model, final
   quality, typed once. Typing is **append-only** — no backspaces, nothing revised — with one
   space before every phrase after the first. A phrase that decodes to nothing types nothing.
 - **Stopping flushes the rest** the same way, so the last phrase arrives right after you stop.
+  It waits at most 2 s for the microphone to let go; a device that ignores the stop costs a
+  log line, and anything it delivers afterwards is discarded, never typed.
 - **One decode worker, strictly in order.** Capture never waits on it; if decoding falls
   behind, phrases queue and still arrive in order, including those still queued at stop.
 - **Crash journal.** Each phrase is written to `%LOCALAPPDATA%\Murmur\dictation.journal`
