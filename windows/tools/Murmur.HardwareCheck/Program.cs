@@ -18,11 +18,14 @@ using Murmur.Speech;
 // process owns, so nothing is typed into the user's other applications.
 //
 // Usage:  Murmur.HardwareCheck [hook|shortcut|instance|audio|inject|model|all]
+//         Murmur.HardwareCheck bench <model-dir> <clip.wav>...
 
 Console.OutputEncoding = Encoding.UTF8;
 
 var stage = args.Length > 0 ? args[0] : "all";
 var failures = 0;
+
+if (stage is "bench") return Bench.Run(args[1..]) == 0 ? 0 : 1;
 
 if (stage is "all" or "hook") failures += HookCheck(ConfiguredKey());
 if (stage is "shortcut") failures += ShortcutCheck();
