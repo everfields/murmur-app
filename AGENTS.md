@@ -15,7 +15,7 @@ whatever had focus. Two independent implementations:
 |---|---|---|
 | Language | Swift 6 | C# / .NET 10 |
 | UI | SwiftUI | Avalonia |
-| Speech | Apple `SpeechAnalyzer`, or Parakeet via FluidAudio | Parakeet v3 (multilingual) via sherpa-onnx |
+| Speech | Apple `SpeechAnalyzer`, or Parakeet via FluidAudio | Parakeet Ultra (multilingual; v3, v2 as fallbacks) via sherpa-onnx |
 | Location | repo root | `windows/` |
 
 **The macOS app works and is in daily use.**
@@ -155,13 +155,18 @@ if the key-down is swallowed and the key-up escapes, the target app believes Ctr
 forever.
 
 **The model is multilingual and the search order encodes that.** The app looks for
-`models\parakeet-v3\` — 25 European languages, Spanish included — before falling back to
-`models\parakeet-v2\`, English-only, and it checks `%LOCALAPPDATA%\Murmur\` before the app
-folder for each. Variant-major on purpose: a stale English-only copy beside the executable
-must not shadow a multilingual one the user just installed. There is **no language setting**
-anywhere; the model identifies the language itself, and the sherpa-onnx configuration is
-identical for both variants. Don't add a locale field. Download routes — including a GitHub
-mirror for networks that block `huggingface.co` — are in `docs/PARAKEET-WINDOWS.md`.
+`models\parakeet-ultra\` first — Moondream's Parakeet Ultra, a post-training of v3 with the
+same graph, the same `tokens.txt` and the same 25 European languages, at a lower word error
+rate — then `models\parakeet-v3\`, then `models\parakeet-v2\`, English-only, and it checks
+`%LOCALAPPDATA%\Murmur\` before the app folder for each. Variant-major on purpose: an older
+copy beside the executable must not shadow a better one the user just installed. There is
+**no language setting** anywhere; the model identifies the language itself, and the
+sherpa-onnx configuration is identical for all three variants. Don't add a locale field.
+Ultra on the pinned sherpa-onnx 1.13.5 is verified by measurement, not assumed: the
+`Model bench` workflow runs `Murmur.HardwareCheck bench` on a Windows runner, through the app's
+own transcriber, and Ultra matched v3 on speed and memory there. Download routes — including a
+GitHub mirror for networks that block `huggingface.co` — the measurements, and the CC-BY-4.0
+attribution Ultra needs (Moondream and NVIDIA) are in `docs/PARAKEET-WINDOWS.md`.
 
 **Performance numbers in old comments are wrong.** Measured on a Core Ultra 7 165H with v3
 int8: **6–8× real time**, not 40×; **~725 MB resident**, not ~2 GB; **7.5–10 s model load**,

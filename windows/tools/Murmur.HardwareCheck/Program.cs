@@ -350,7 +350,7 @@ static int ModelCheck()
 
     if (variant is { IsMultilingual: false })
     {
-        Console.WriteLine("  NOTE: this model is English-only. Dictating Spanish needs parakeet-v3.");
+        Console.WriteLine("  NOTE: this model is English-only. Dictating Spanish needs parakeet-ultra (or parakeet-v3).");
     }
 
     // A second of silence: this proves the native layer is genuinely open rather than holding a

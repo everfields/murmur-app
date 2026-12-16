@@ -32,11 +32,13 @@ The consequence that shapes everything: **Windows has no counterpart to Apple's
 engine, and the app cannot transcribe until the model is downloaded —
 see [`docs/PARAKEET-WINDOWS.md`](../docs/PARAKEET-WINDOWS.md).
 
-The app prefers the **multilingual v3 model** (25 European languages, Spanish among them) and
-falls back to the English-only v2: it searches `models\parakeet-v3\` before
-`models\parakeet-v2\`, in `%LOCALAPPDATA%\Murmur\` and then beside the executable. There is no
-language setting to choose — the model identifies the spoken language itself. Download
-routes, sizes and the corporate-proxy workarounds are all in that document.
+The app prefers **Parakeet Ultra** — Moondream's post-training of NVIDIA's multilingual v3,
+same graph and same 25 European languages, lower error rates — then falls back to **v3** and
+finally the English-only **v2**: it searches `models\parakeet-ultra\`, then
+`models\parakeet-v3\`, then `models\parakeet-v2\`, each in `%LOCALAPPDATA%\Murmur\` before
+beside the executable. There is no language setting to choose — the model identifies the
+spoken language itself. Download routes, sizes, measurements and the corporate-proxy
+workarounds are all in that document.
 
 What *is* genuinely shared is the dictionary's behaviour, and it is shared as a contract
 rather than as code: [`shared/dictionary-test-vectors.json`](../shared/dictionary-test-vectors.json).
@@ -217,7 +219,7 @@ powershell -ExecutionPolicy Bypass -File tools/install-shortcut.ps1
 
 **Per-user, no administrator rights.** The app lands in `%LOCALAPPDATA%\Murmur\app`, beside
 the `models\`, `settings.json` and `murmur.log` it already keeps in `%LOCALAPPDATA%\Murmur` —
-so uninstalling the app leaves the model (640 MB for v3), the settings and the transcripts
+so uninstalling the app leaves the model (~670 MB for Ultra), the settings and the transcripts
 untouched.
 It publishes with the same switches CI uses, so the exe on the Desktop is the artifact that
 gets smoke-tested on every push.

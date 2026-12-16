@@ -178,7 +178,7 @@ public sealed class SettingsWindow : Window
                 ? $"Loaded from {located}"
                 : $"Transcribes {variant.Languages}.\nLoaded from {located}")
             : Note("Windows has no built-in speech engine equivalent to Apple's, so Murmur "
-                 + "cannot transcribe until the Parakeet model is downloaded (~661 MB). "
+                 + "cannot transcribe until the Parakeet Ultra model is downloaded (~670 MB). "
                  + "See docs/PARAKEET-WINDOWS.md. Expected in:\n"
                  + string.Join("\n", ParakeetTranscriber.DefaultSearchPaths()));
 
@@ -191,11 +191,11 @@ public sealed class SettingsWindow : Window
         {
             section.Children.Add(new TextBlock
             {
-                Text = "Dictating in Spanish — or any language other than English — needs the "
-                     + "multilingual Parakeet v3 model. Install it to "
+                Text = "Dictating in Spanish — or any language other than English — needs a "
+                     + "multilingual model: Parakeet Ultra. Install it to "
                      + Path.Combine(
                          Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                         "Murmur", "models", "parakeet-v3")
+                         "Murmur", "models", ParakeetTranscriber.Variants[0].Folder)
                      + " and it will be picked up in preference to this one.",
                 FontFamily = Tokens.Fonts.Grotesque,
                 FontSize = Tokens.Fonts.Label,

@@ -221,17 +221,37 @@ public sealed class DesignSystemTests
 public sealed class ModelVariantTests
 {
     [Fact]
-    public void Multilingual_v3_is_searched_before_english_only_v2()
+    public void Ultra_is_searched_first_then_v3_then_english_only_v2()
     {
         var paths = ParakeetTranscriber.DefaultSearchPaths().ToList();
 
+        var lastUltra = paths.FindLastIndex(p => p.EndsWith("parakeet-ultra", StringComparison.Ordinal));
+        var firstV3 = paths.FindIndex(p => p.EndsWith("parakeet-v3", StringComparison.Ordinal));
         var lastV3 = paths.FindLastIndex(p => p.EndsWith("parakeet-v3", StringComparison.Ordinal));
         var firstV2 = paths.FindIndex(p => p.EndsWith("parakeet-v2", StringComparison.Ordinal));
 
-        lastV3.ShouldBeGreaterThanOrEqualTo(0);
+        lastUltra.ShouldBeGreaterThanOrEqualTo(0);
+        firstV3.ShouldBeGreaterThan(lastUltra,
+            "every Ultra location must be tried before any v3 location, or an older v3 beside the "
+          + "executable would beat the better model installed in LOCALAPPDATA");
         firstV2.ShouldBeGreaterThan(lastV3,
             "every v3 location must be tried before any v2 location, or a stale English-only "
           + "install next to the executable would beat a multilingual one in LOCALAPPDATA");
+    }
+
+    [Fact]
+    public void Each_variant_is_looked_for_in_LOCALAPPDATA_before_the_app_folder()
+    {
+        var paths = ParakeetTranscriber.DefaultSearchPaths().ToList();
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+
+        paths.Count.ShouldBe(ParakeetTranscriber.Variants.Count * 2);
+        for (var i = 0; i < ParakeetTranscriber.Variants.Count; i++)
+        {
+            var folder = ParakeetTranscriber.Variants[i].Folder;
+            paths[2 * i].ShouldBe(Path.Combine(localAppData, "Murmur", "models", folder));
+            paths[(2 * i) + 1].ShouldBe(Path.Combine(AppContext.BaseDirectory, "models", folder));
+        }
     }
 
     [Fact]
@@ -245,6 +265,8 @@ public sealed class ModelVariantTests
     [Fact]
     public void Variant_of_recognises_the_known_folders()
     {
+        ParakeetTranscriber.VariantOf(Path.Combine("C:", "models", "parakeet-ultra"))
+            !.Name.ShouldBe("Parakeet Ultra");
         ParakeetTranscriber.VariantOf(Path.Combine("C:", "models", "parakeet-v3"))
             !.Name.ShouldBe("Parakeet v3");
         ParakeetTranscriber.VariantOf(Path.Combine("C:", "models", "PARAKEET-V2"))
@@ -260,11 +282,14 @@ public sealed class ModelVariantTests
     }
 
     [Fact]
-    public void Only_v3_claims_to_be_multilingual()
+    public void Ultra_and_v3_are_multilingual_and_v2_is_not()
     {
+        var ultra = ParakeetTranscriber.Variants.Single(v => v.Folder == "parakeet-ultra");
         var v3 = ParakeetTranscriber.Variants.Single(v => v.Folder == "parakeet-v3");
         var v2 = ParakeetTranscriber.Variants.Single(v => v.Folder == "parakeet-v2");
 
+        ultra.IsMultilingual.ShouldBeTrue();
+        ultra.Languages.ShouldContain("Spanish");
         v3.IsMultilingual.ShouldBeTrue();
         v3.Languages.ShouldContain("Spanish");
         v2.IsMultilingual.ShouldBeFalse();

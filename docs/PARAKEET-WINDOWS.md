@@ -11,48 +11,67 @@ This page is written to be followed by a person **or handed to a coding agent ve
 
 ## What you are downloading
 
-**NVIDIA Parakeet TDT 0.6B**, converted to ONNX and quantized to int8, run through
-[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx).
+**Parakeet Ultra** — [Moondream's](https://huggingface.co/moondream/parakeet-ultra)
+post-training of NVIDIA's Parakeet TDT 0.6B v3 — converted to ONNX and quantized to int8 by
+the sherpa-onnx project, run through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx).
 
 | | |
 |---|---|
-| Working set once loaded | **~725 MB**, ~808 MB peak — see [Memory](#memory) |
-| Model load | **7.5–10 s**, once per process launch — see [Speed](#speed) |
-| Speed | **~6–8× real time** on a Core Ultra 7 165H; a 5 s utterance comes back in well under a second |
+| Working set once loaded | **~725 MB** — see [Memory](#memory) |
+| Model load | **7.5–10 s** on a Core Ultra 7 165H (v3), 1.6–1.8 s on a CI runner (both), once per process launch — see [Speed](#speed) |
+| Speed | **~6–8× real time** on a Core Ultra 7 165H (v3); Ultra and v3 measure the same on a CI runner — see [Speed](#speed) |
 | Network | Needed **once**, for the download. Transcription is fully offline. |
 | Licence | Model weights **CC-BY-4.0**; sherpa-onnx **Apache-2.0**. Commercial use permitted with attribution — see [Licence](#licence). |
 
-Two variants:
+Three variants, in the order the app prefers them:
 
-| Repo | Languages | `tokens.txt` | Download |
+| Folder | Repo | Languages | `tokens.txt` | Download |
+|---|---|---|---|---|
+| `parakeet-ultra` | `csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8` | **25 European languages**, Spanish among them | 8193 entries | **~670 MB** |
+| `parakeet-v3` | `csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8` | **25 European languages** | 8193 entries | **~670 MB** |
+| `parakeet-v2` | `csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8` | **English only** | 1025 entries | **~661 MB** |
+
+**Take Ultra.** It is v3 with better weights and nothing else changed: the same ONNX graph,
+the same `tokens.txt` (byte-for-byte — the SHA-256 matches v3's), the same 25 languages and
+exactly the same configuration in the app. What changes is the error rate:
+
+| Word error rate, % | Ultra | v3 | Source |
 |---|---|---|---|
-| `csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8` | **25 European languages**, Spanish among them | 8193 entries | **~670 MB** |
-| `csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8` | **English only** | 1025 entries | **~661 MB** |
+| Spanish | **3.40** | 3.71 | Open ASR Leaderboard, as of 2026-12-15 |
+| English | **6.56** | 7.04 | Open ASR Leaderboard, as of 2026-12-15 |
+| Spanish (FLEURS, 300 clips) | **3.81** | 4.55 | sherpa-onnx's own harness, from the package README |
+| German (FLEURS, 300 clips) | **5.20** | 6.84 | same |
+| French (FLEURS, 300 clips) | **7.48** | 8.69 | same |
 
-**Take v3 unless you are certain you will only ever dictate in English.** The app looks for
-`parakeet-v3` **first** and only then `parakeet-v2`, so a machine carrying both gets the
-multilingual one.
+In that same sherpa-onnx harness the English-only v2 still beats both on English (6.48 against
+Ultra's 8.51), so someone who will only ever dictate English may prefer v2 — but the app
+prefers a multilingual model, and the search order below gives Ultra precedence wherever it is
+installed. v3 stays supported as a fallback, and a machine that already has it needs no change.
+
+**Verified on sherpa-onnx 1.13.5, the version the app pins:** Ultra loads and transcribes
+through the app's own `ParakeetTranscriber` on a Windows x64 runner — see [Speed](#speed) for
+the measurement and the environment.
 
 The encoder — where nearly all the compute and nearly all the bytes go — is the same size in
-both. What the bigger vocabulary costs is the two small files:
+every variant. What the bigger vocabulary costs is the two small files:
 
-| File | v3 | v2 |
-|---|---|---|
-| `encoder.int8.onnx` | 652 MB | 652 MB |
-| `decoder.int8.onnx` | **11.8 MB** | 7.3 MB |
-| `joiner.int8.onnx` | **6.4 MB** | 1.7 MB |
-| `tokens.txt` | 94 KB | 9 KB |
+| File | Ultra | v3 | v2 |
+|---|---|---|---|
+| `encoder.int8.onnx` | 652 MB | 652 MB | 652 MB |
+| `decoder.int8.onnx` | **11.8 MB** | **11.8 MB** | 7.3 MB |
+| `joiner.int8.onnx` | **6.4 MB** | **6.4 MB** | 1.7 MB |
+| `tokens.txt` | 94 KB | 94 KB | 9 KB |
 
 That difference matters in exactly one place — the size check below, which has to know which
-variant you chose or it will call a perfectly good v3 download corrupt.
+variant you chose or it will call a perfectly good multilingual download corrupt.
 
 ### There is no language setting
 
 You will go looking for one. There isn't one, in this app or in sherpa-onnx: the
-configuration for v3 is identical to the one for v2 — same `nemo_transducer` model type,
-same `FeatureDim = 128`, no language or locale field anywhere. **The model identifies the
-spoken language itself.** Switching languages means switching model folders, and nothing
-else. If Spanish comes out as English-sounding nonsense, you are running v2.
+configuration for Ultra and v3 is identical to the one for v2 — same `nemo_transducer` model
+type, same `FeatureDim = 128`, no language or locale field anywhere. **The model identifies
+the spoken language itself.** Switching models means switching folders, and nothing else. If
+Spanish comes out as English-sounding nonsense, you are running v2.
 
 Verified on this hardware (Core Ultra 7 165H, Windows 11 26100) with the v3 model and the
 exact configuration below: the Spanish, French, German and English clips shipped in the
@@ -70,7 +89,7 @@ check the bytes before concluding the model is at fault.
 ## Where the files go
 
 ```
-%LOCALAPPDATA%\Murmur\models\parakeet-v3\
+%LOCALAPPDATA%\Murmur\models\parakeet-ultra\
     encoder.int8.onnx     ~652 MB
     decoder.int8.onnx     ~11.8 MB
     joiner.int8.onnx      ~6.4 MB
@@ -79,15 +98,20 @@ check the bytes before concluding the model is at fault.
 
 Four files, flat in the folder. No subdirectories, no renaming.
 
-Search order is **variant-major** — every location for v3 before any location for v2:
+Search order is **variant-major** — every location for one variant before any location for
+the next:
 
-1. `%LOCALAPPDATA%\Murmur\models\parakeet-v3\`
-2. `<app>\models\parakeet-v3\` (`AppContext.BaseDirectory`)
-3. `%LOCALAPPDATA%\Murmur\models\parakeet-v2\`
-4. `<app>\models\parakeet-v2\`
+1. `%LOCALAPPDATA%\Murmur\models\parakeet-ultra\`
+2. `<app>\models\parakeet-ultra\` (`AppContext.BaseDirectory`)
+3. `%LOCALAPPDATA%\Murmur\models\parakeet-v3\`
+4. `<app>\models\parakeet-v3\`
+5. `%LOCALAPPDATA%\Murmur\models\parakeet-v2\`
+6. `<app>\models\parakeet-v2\`
 
-That order is deliberate: a stale English-only copy sitting next to the executable must not
-shadow a multilingual one you just installed under `%LOCALAPPDATA%`. Settings → Model shows
+That order is deliberate: an older copy sitting next to the executable — a v3, or a stale
+English-only v2 — must not shadow a better one you just installed under `%LOCALAPPDATA%`.
+Installing Ultra beside an existing v3 is enough: the app picks Ultra up at its next start and
+v3 can stay as it is. Settings → Model shows
 the resolved path, which variant it recognised, and whether the files were found.
 
 > **Do not put these inside the app folder if you install to `Program Files`.** That location
@@ -113,8 +137,8 @@ Options A, C and D use Hugging Face and are the shortest path on an unfiltered n
 Nothing to install. Paste this into PowerShell:
 
 ```powershell
-$dir  = "$env:LOCALAPPDATA\Murmur\models\parakeet-v3"
-$base = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/main"
+$dir  = "$env:LOCALAPPDATA\Murmur\models\parakeet-ultra"
+$base = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8/resolve/main"
 
 New-Item -ItemType Directory -Force $dir | Out-Null
 
@@ -126,8 +150,8 @@ foreach ($f in "encoder.int8.onnx","decoder.int8.onnx","joiner.int8.onnx","token
 Get-ChildItem $dir | Select-Object Name, @{n='MB';e={[math]::Round($_.Length/1MB,1)}}
 ```
 
-For the English-only build, change `parakeet-v3` → `parakeet-v2` and `...-v3-int8` →
-`...-v2-int8`.
+For v3, change `parakeet-ultra` → `parakeet-v3` and `...-ultra-int8` → `...-v3-int8`; for
+the English-only v2, the same with `v2`.
 
 > **`curl.exe`, with the `.exe`.** Bare `curl` in PowerShell is an alias for
 > `Invoke-WebRequest`, which is a different program. And if you do use
@@ -159,16 +183,16 @@ per model, under the `asr-models` release tag:
 
 ```powershell
 $tmp = "$env:TEMP\parakeet"
-$dir = "$env:LOCALAPPDATA\Murmur\models\parakeet-v3"
-$url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2"
+$dir = "$env:LOCALAPPDATA\Murmur\models\parakeet-ultra"
+$url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8.tar.bz2"
 
 New-Item -ItemType Directory -Force $tmp, $dir | Out-Null
 
-curl.exe -L --fail --progress-bar -o "$tmp\model.tar.bz2" $url    # ~487 MB
+curl.exe -L --fail --progress-bar -o "$tmp\model.tar.bz2" $url    # 487,134,290 bytes
 
 tar -xjf "$tmp\model.tar.bz2" -C $tmp
 
-$src = "$tmp\sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
+$src = "$tmp\sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8"
 foreach ($f in "encoder.int8.onnx","decoder.int8.onnx","joiner.int8.onnx","tokens.txt") {
     Move-Item -Force "$src\$f" "$dir\$f"
 }
@@ -176,7 +200,7 @@ foreach ($f in "encoder.int8.onnx","decoder.int8.onnx","joiner.int8.onnx","token
 Get-ChildItem $dir | Select-Object Name, @{n='MB';e={[math]::Round($_.Length/1MB,1)}}
 ```
 
-The v2 archive is the same URL with `v3` → `v2`.
+The v3 and v2 archives are the same URL with `ultra` → `v3` or `v2`.
 
 Four things worth knowing:
 
@@ -184,7 +208,7 @@ Four things worth knowing:
   nothing to install. The archive is ~487 MB compressed, against ~670 MB extracted.
 - **The archive does not extract into the layout the app wants.** It produces a folder named
   after the model containing the four files *plus* a `test_wavs/` directory. The four files
-  have to be moved into `%LOCALAPPDATA%\Murmur\models\parakeet-v3\`.
+  have to be moved into `%LOCALAPPDATA%\Murmur\models\parakeet-ultra\`.
 - **Keep `test_wavs/`.** It holds `en.wav`, `es.wav`, `fr.wav` and `de.wav`, and it is the
   fastest way to prove an install works without saying a word — see
   [Prove it transcribes](#prove).
@@ -217,9 +241,9 @@ The command is **`hf`**. `huggingface-cli` is deprecated.
 ```powershell
 pip install -U "huggingface_hub[cli]"
 
-hf download csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8 `
+hf download csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8 `
   --include "encoder.int8.onnx" "decoder.int8.onnx" "joiner.int8.onnx" "tokens.txt" `
-  --local-dir "$env:LOCALAPPDATA\Murmur\models\parakeet-v3"
+  --local-dir "$env:LOCALAPPDATA\Murmur\models\parakeet-ultra"
 ```
 
 **No Hugging Face token is required.** These repositories are public. If you are prompted to
@@ -231,7 +255,7 @@ log in, you have a typo in the repo name.
 
 ```powershell
 git lfs install
-git clone https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8
+git clone https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8
 ```
 
 Clones extra files you don't need (fp32 weights, test audio) — roughly 3 GB. Fine if you
@@ -242,14 +266,20 @@ it is no help if that domain is filtered.
 
 ## Verifying it worked
 
-**Set `$variant` to the one you actually downloaded.** v3's decoder and joiner are several
-times the size of v2's, so a table hardcoded to one variant reports the other as corrupt.
+**Set `$variant` to the one you actually downloaded.** The multilingual decoder and joiner are
+several times the size of v2's, so a table hardcoded to one variant reports another as corrupt.
 
 ```powershell
-$variant = "v3"                 # "v3" (multilingual) or "v2" (English only)
+$variant = "ultra"              # "ultra" or "v3" (multilingual), or "v2" (English only)
 $dir     = "$env:LOCALAPPDATA\Murmur\models\parakeet-$variant"
 
 $sizes = @{
+  ultra = @{                    # exact bytes, as downloaded
+    "encoder.int8.onnx" = 652282345
+    "decoder.int8.onnx" = 11845274
+    "joiner.int8.onnx"  =  6355277
+    "tokens.txt"        =    93939
+  }
   v3 = @{                       # exact bytes, as downloaded
     "encoder.int8.onnx" = 652184281
     "decoder.int8.onnx" = 11845275
@@ -290,8 +320,8 @@ Check the sizes before reporting a bug.
 ▁th 2
 ```
 
-It is also the fastest way to tell the variants apart if you have lost track: **8193 lines is
-v3, 1025 is v2.**
+It is also the fastest way to tell v2 apart if you have lost track: **8193 lines is Ultra or
+v3, 1025 is v2.** Ultra and v3 share the identical file, so only the folder tells them apart.
 
 ```powershell
 (Get-Content "$dir\tokens.txt").Count
@@ -308,8 +338,11 @@ the fastest end-to-end check there is — it exercises the model, the tokens fil
 sherpa-onnx native libraries, and it needs no microphone, no permissions and no hotkey.
 
 All four transcribed correctly here on the v3 model with the configuration in
-[For a coding agent](#for-a-coding-agent), unchanged between languages. If English comes back
-clean and Spanish does not, you have the v2 model in a folder named `parakeet-v3`.
+[For a coding agent](#for-a-coding-agent), unchanged between languages. On a CI runner, through
+`Murmur.HardwareCheck bench`, Ultra got all four right too; on the same resampled clips v3 dropped
+one word of the Spanish ("…qué puedes hacer ~~tú~~ por tu país"). One clip is an anecdote, not
+an accuracy measurement — the word error rates above are. If English comes back clean and
+Spanish does not, you have the v2 model in a multilingual model's folder.
 
 Two of those clips are **not** 16 kHz — `es.wav` is 22050 Hz and `en.wav` is 24000 Hz — and
 they still work: sherpa-onnx logs that it built a resampler and transcribes normally. Do not
@@ -324,6 +357,10 @@ it.
 808 MB peak across several dictation-length utterances.** That is the int8 weights plus the
 inference runtime's memory arena — the model is resident for as long as the app is, by
 design, because reloading it costs the better part of ten seconds.
+
+**Ultra costs the same.** Measured side by side on a CI runner (environment under
+[Ultra against v3](#ultra-vs-v3)): 727–728 MB after load for Ultra, 728–729 MB for v3, and a
+peak of 1,166–1,172 MB for both after decoding an 18.9 s clip. Same graph, same footprint.
 
 An earlier figure of ~2 GB for a short utterance circulated in this document. It was not
 reproduced on this machine and has been replaced by the numbers above.
@@ -360,7 +397,7 @@ this dictating normally. It matters if you ever point the app at a long recordin
 
 ## <a id="speed"></a>Speed, hardware and acceleration
 
-All figures below were measured on **one machine** — Lenovo ThinkPad, Intel Core Ultra 7 165H
+All figures below, except [Ultra against v3](#ultra-vs-v3), were measured on **one machine** — Lenovo ThinkPad, Intel Core Ultra 7 165H
 (16 cores / 22 logical), 32 GB RAM, Windows 11 26100, x64 — with the v3 int8 model. Your
 numbers will differ; the shape of the results is the transferable part.
 
@@ -397,6 +434,35 @@ setting nobody will tune.
 Note that this replaces an earlier claim that eight threads measured *slower* than four. On
 this CPU eight was the fastest configuration tested.
 
+### <a id="ultra-vs-v3"></a>Ultra against v3
+
+Measured with `Murmur.HardwareCheck bench` — the app's own `ParakeetTranscriber`, its exact
+configuration, 4 threads, and the pinned **sherpa-onnx 1.13.5** — by the
+[Model bench workflow](../.github/workflows/model-bench.yml), because this machine's
+application-control policy blocks locally built binaries. **Environment: a GitHub Actions
+`windows-latest` runner — AMD EPYC 9V45, 2 cores / 4 logical processors, 16 GB RAM, Windows
+10.0.26100, x64** — not the ThinkPad above, so compare these with each other, not with the
+table above. Two alternating rounds, one process per model per round, the v3 package's four
+`test_wavs` resampled to 16 kHz; median of three warm runs, real-time factor:
+
+| Clip | Ultra, round 1 / 2 | v3, round 1 / 2 |
+|---|---|---|
+| `en` 3.85 s | 12.0× / 13.4× | 8.2× / 15.8× |
+| `es` 5.33 s | 15.1× / 14.5× | 9.1× / 19.2× |
+| `fr` 4.97 s | 14.4× / 12.9× | 9.0× / 17.9× |
+| `de` 2.75 s | 12.1× / 11.0× | 11.0× / 13.4× |
+| Model load | 1.68 s / 1.85 s | 1.68 s / 1.63 s |
+
+**The difference is runner noise, not the model**: v3's two rounds disagree with each other by
+more than either disagrees with Ultra, and Ultra is the same ONNX graph with different weights,
+so it does the same arithmetic. Load time on the runner is far below the ThinkPad's 7.5–10 s,
+almost certainly because the files were already in the runner's cache; it was not re-measured
+on the ThinkPad for Ultra.
+
+The bench also decodes the four clips joined into one 18.9 s, four-language clip. Both models
+drop whole languages from it — a code-switching artefact of the test, not a dictation case —
+which is one more reason the app decodes phrase by phrase rather than whole recordings.
+
 ### No GPU
 
 **CPU only. This is deliberate, not a limitation we forgot to lift.**
@@ -422,8 +488,9 @@ and transcription will be dramatically slower.
 | Protobuf / parse error on load | Truncated download. Re-run the size check above. |
 | Download redirects to a block page (a `globalservs.com` or similar 302) | Your network filters `huggingface.co`. Use the GitHub mirror, [Option B](#option-b). |
 | `curl` fails with `schannel: CRYPT_E_NO_REVOCATION_CHECK` | A TLS-inspecting proxy whose certificate has no reachable revocation endpoint. Retry with `--ssl-no-revoke` — [what that costs](#option-b). |
-| `SIZE MISMATCH` on `decoder.int8.onnx` / `joiner.int8.onnx` only | The size check is set to the wrong variant. v3's are 11.8 MB / 6.4 MB, v2's 7.3 MB / 1.7 MB. |
-| Spanish (or any non-English) comes out as English-sounding nonsense | You are running v2, which is English-only. Install v3; there is no language setting to change. |
+| `SIZE MISMATCH` on `decoder.int8.onnx` / `joiner.int8.onnx` only | The size check is set to the wrong variant. Ultra's and v3's are 11.8 MB / 6.4 MB, v2's 7.3 MB / 1.7 MB. |
+| Spanish (or any non-English) comes out as English-sounding nonsense | You are running v2, which is English-only. Install Ultra; there is no language setting to change. |
+| Installed Ultra while Murmur was running | Settings shows the new model at once, but the engine keeps the one it loaded at start-up. Quit Murmur from the tray and start it again. |
 | Loads, but every transcript is empty | Windows is blocking microphone access. Settings → Privacy & security → Microphone → **Let desktop apps access your microphone**. WASAPI returns *silence*, not an error, when this is off. |
 | First transcription after launch takes ten seconds | Model load: **7.5–10 s** measured, cold file cache at the high end. Once per process launch, not once per utterance. |
 | Consistently slow | You may be running the x64 build on an ARM64 machine — or have raised the thread count past 8, which measured *worse* than 4. See [Speed](#speed). |
@@ -437,12 +504,19 @@ and transcription will be dramatically slower.
 **Model weights: CC-BY-4.0.** Commercial use is permitted. If you redistribute the model
 inside a product you must:
 
-1. **Credit NVIDIA**, name the model — **`parakeet-tdt-0.6b-v3`**, the multilingual release
-   the app prefers, and `parakeet-tdt-0.6b-v2` if you also ship the English-only one — and
-   link both the model card and <https://creativecommons.org/licenses/by/4.0/>.
-2. **State that it was modified** — the int8 quantization and ONNX export are modifications.
+1. **Credit the authors and name the model.** For **Parakeet Ultra**, the model the app
+   prefers: the weights were trained by **Moondream** as a post-training of **NVIDIA's
+   `parakeet-tdt-0.6b-v3`**, reusing its architecture and tokenizer — credit both, link
+   <https://huggingface.co/moondream/parakeet-ultra> and
+   <https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3>. For the fallbacks, credit NVIDIA and
+   name `parakeet-tdt-0.6b-v3` / `parakeet-tdt-0.6b-v2`. In every case link
+   <https://creativecommons.org/licenses/by/4.0/>.
+2. **State that it was modified** — the int8 quantization and the ONNX export, done by the
+   sherpa-onnx project, are modifications.
 3. **Add no further restrictions.** If your EULA forbids extracting bundled files, it must
    carve out the model weights.
+
+Neither NVIDIA nor Moondream endorses this app or the sherpa-onnx packages.
 
 A `THIRD-PARTY-NOTICES.txt` plus a line in the About box satisfies this.
 
@@ -458,17 +532,19 @@ A `THIRD-PARTY-NOTICES.txt` plus a line in the About box satisfies this.
 Minimum to reproduce a working setup:
 
 ```
-Repo:    csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8   (HuggingFace, public, no token)
+Repo:    csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8   (HuggingFace, public, no token)
 Mirror:  https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/
-             sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2   (if HF is filtered)
+             sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8.tar.bz2   (if HF is filtered; 487,134,290 bytes)
 Files:   encoder.int8.onnx, decoder.int8.onnx, joiner.int8.onnx, tokens.txt
-Target:  %LOCALAPPDATA%\Murmur\models\parakeet-v3\
+Target:  %LOCALAPPDATA%\Murmur\models\parakeet-ultra\
 NuGet:   org.k2fsa.sherpa.onnx 1.13.5
          org.k2fsa.sherpa.onnx.runtime.win-x64 1.13.5   (or .win-arm64)
 ```
 
-Substitute `v2` for `v3` throughout to get the English-only model. **The configuration below
-is identical either way** — the variant is a choice of folder, nothing more.
+Substitute `v3` (multilingual) or `v2` (English-only) for `ultra` throughout to get the
+fallbacks. **The configuration below is identical for all three** — the variant is a choice of
+folder, nothing more. Ultra on 1.13.5 is verified, not inferred: the bench above loaded and
+decoded it through this exact configuration.
 
 Config that actually works — every field verified against running transcriptions, and this
 exact configuration produced correct English, Spanish, French and German output from the v3
@@ -499,7 +575,7 @@ Five things that will cost an hour each if missed:
    parsing, or feed `float[]` samples in `[-1, 1]` directly.
 5. **The mirror archive does not extract into the target layout.** `.tar.bz2` gives you a
    folder named after the model, containing the four files and a `test_wavs/` directory. Move
-   the four files up into `models\parakeet-v3\`; pointing the app at the extracted folder
+   the four files up into `models\parakeet-ultra\`; pointing the app at the extracted folder
    works too, but then the app cannot tell which variant it is and says nothing about
    languages.
 

@@ -206,8 +206,8 @@ public sealed class MainWindow : Window
                 },
                 new TextBlock
                 {
-                    Text = "Speech model not installed — Murmur cannot transcribe yet. "
-                         + "See Settings, or docs/PARAKEET-WINDOWS.md.",
+                    Text = "Speech model not installed — Murmur cannot transcribe yet. Install "
+                         + "Parakeet Ultra: see Settings, or docs/PARAKEET-WINDOWS.md.",
                     FontFamily = Tokens.Fonts.Grotesque,
                     FontSize = Tokens.Fonts.Label,
                     Foreground = Tokens.Brushes.Ink,

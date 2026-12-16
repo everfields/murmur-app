@@ -164,4 +164,4 @@ if (-not $NoDesktop)   { New-Shortcut -LinkPath $desktopLnk   -Target $exePath -
 
 Write-Host ''
 Write-Host 'Done. Press Start and type "Murmur", or use the Desktop shortcut.'
-Write-Host 'Dictation needs the Parakeet model - see docs/PARAKEET-WINDOWS.md.'
+Write-Host 'Dictation needs a speech model: Parakeet Ultra in %LOCALAPPDATA%\Murmur\models\parakeet-ultra - see docs/PARAKEET-WINDOWS.md.'
