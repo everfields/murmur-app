@@ -149,7 +149,7 @@ projects, behind an interface.
 ```bash
 cd windows
 dotnet build Murmur.sln --no-incremental -warnaserror   # 0 warnings
-dotnet test  Murmur.sln                                 # 145 passed, 0 failed (CI)
+dotnet test  Murmur.sln                                 # 149 passed, 0 failed (CI)
 ```
 
 Then `Murmur.App --selftest` — 11 checks, and the only way to exercise the reflection-loaded
