@@ -119,8 +119,8 @@ windows/
 │  └─ Murmur.Platform.Windows/    the ONLY Win32 code            net10.0-windows
 ├─ tests/
 │  ├─ Murmur.Dictionary.Tests/    the shared vectors             52 tests
-│  ├─ Murmur.Core.Tests/          engine, chunking, storage      42 tests
-│  └─ Murmur.App.Tests/           headless Avalonia UI           18 tests
+│  ├─ Murmur.Core.Tests/          engine, segments, storage      71 tests
+│  └─ Murmur.App.Tests/           headless Avalonia UI           22 tests
 └─ tools/
    └─ Murmur.HardwareCheck/       hook, mic, injection           net10.0-windows
 ```
@@ -149,7 +149,7 @@ projects, behind an interface.
 ```bash
 cd windows
 dotnet build Murmur.sln --no-incremental -warnaserror   # 0 warnings
-dotnet test  Murmur.sln                                 # 112 passed, 0 failed
+dotnet test  Murmur.sln                                 # 145 passed, 0 failed (CI)
 ```
 
 Then `Murmur.App --selftest` — 11 checks, and the only way to exercise the reflection-loaded
@@ -161,7 +161,7 @@ builds and tests normally, including the full UI suite:
 
 ```bash
 cd windows
-dotnet test Murmur.CrossPlatform.slnf -c Release      # ~0.5s, all 112 tests
+dotnet test Murmur.CrossPlatform.slnf -c Release      # every test in Murmur.sln
 ```
 
 `--no-incremental` is not optional in CI. Roslyn does not re-emit analyzer warnings on an
