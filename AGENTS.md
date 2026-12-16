@@ -28,10 +28,18 @@ the model's English, Spanish, French and German test clips. Then, on 29 Sep 2026
 dictated: `%LOCALAPPDATA%\Murmur\murmur.log` records four spoken Spanish dictations of
 6.6 s, 13.3 s, 25.6 s and 79.4 s, each decoded and handed to `SendInput` with
 `injected=True`, and `transcripts.jsonl` holds the four texts. That was the v3 model and the
-one-dump-at-the-end engine. **Not yet tried by a person:** Parakeet Ultra on that machine
-(it is verified on a CI runner) and live segments with a real voice — see the last section.
-Don't describe it as "nobody has dictated with it", which was true until 29 Sep and is now
-wrong, nor as "never run on real hardware".
+one-dump-at-the-end engine. That log and those transcripts are on the owner's **desktop**
+(ASUS, Core i9-11900K, 64 GB RAM, Windows 11 build 26300), not on the ThinkPad.
+
+On that desktop, on 16 Dec 2026, with `main` at the live-segments merge: the solution built
+at zero warnings with `-warnaserror --no-incremental` (.NET SDK 10.0.401), `dotnet test
+Murmur.sln` passed **149 / 0 failed**, the app was published and installed with
+`tools/install-shortcut.ps1`, and the installed `--selftest` passed **all 15 checks**. The
+checks include the crash journal's recovery, and the model resolved as Parakeet Ultra.
+`Murmur.HardwareCheck` loaded Ultra and decoded the four test clips (numbers in
+`docs/PARAKEET-WINDOWS.md`). **Not yet tried by a person:** dictating with Ultra, and live
+segments with a real voice — see the last section. Don't describe it as "nobody has dictated
+with it", which was true until 29 Sep and is now wrong, nor as "never run on real hardware".
 
 ---
 
@@ -194,7 +202,7 @@ exercise. Retries, debouncing and device-change handling belong in the platform-
 projects behind an interface — those target plain `net10.0`, so `CA1416` turns any accidental
 Win32 call into a build error.
 
-**CI is the only place the Windows code is compiled.** Warnings are errors and the analyzers
+**CI is the gate for the Windows code.** Warnings are errors and the analyzers
 are strict on purpose. `--no-incremental` is mandatory: Roslyn does not re-emit analyzer
 warnings on a cached build, so without it the gate proves nothing.
 
@@ -202,9 +210,12 @@ warnings on a cached build, so without it the gate proves nothing.
 Smart App Control (or WDAC) refusing an unsigned binary: `Avalonia.Build.Tasks.dll` during a
 build, a freshly built `Murmur.*.dll` when tests load it, or the installed `Murmur.App.exe`.
 It is the machine's policy, not the code, and changing it is the owner's decision — never an
-agent's. The projects without Avalonia still compile there, so `Murmur.Core.Tests` builds as a
-compile check; running tests and publishing happen in CI, which uploads the whole publish
-folder as the `Murmur-win-x64` artifact.
+agent's. This block applied on the owner's desktop while Smart App Control was on. **The owner
+turned Smart App Control off there on 16 Dec 2026**, and since then the local build, the tests,
+the publish and the installed exe all run on it. On a machine where the block is still in force,
+the projects without Avalonia still compile, so `Murmur.Core.Tests` builds as a compile check.
+Running tests and publishing then happen in CI, which uploads the whole publish folder as the
+`Murmur-win-x64` artifact.
 
 **Live segments: text is typed at each pause, not dumped at the end.** While recording,
 `LiveSegmenter` (Murmur.Core) cuts the audio where the speaker pauses — energy against an
@@ -270,10 +281,11 @@ for utterances from 6.6 s to 79.4 s.
 - **Live segments with a real voice** — whether ~600 ms pauses and the adaptive noise floor
   cut real speech where a listener would, in the owner's room and microphone, and how
   phrase-by-phrase typing behaves in a terminal. Everything around it is tested with fakes.
-- **Parakeet Ultra on the owner's machine.** It loads and transcribes on a CI runner through
-  the app's own transcriber; it has not dictated on the ThinkPad.
+- **Dictating with Parakeet Ultra.** On the owner's desktop it is the model the installed app
+  resolves, and it loads and transcribes the test clips through the app's own transcriber, as
+  it does on a CI runner. Nobody has spoken into it yet.
 - **Held-key deferral with a physical key**, the OS microphone-privacy block, unplugging
   mid-capture, and a real crash being recovered from the journal.
 
-**The next step is a few spoken sentences, with pauses, into a terminal** — once the owner
-has decided how the CI-built app may run on his machine.
+**The next step is a few spoken sentences, with pauses, into a terminal.** The current
+`main` is installed on the owner's desktop and runs there.

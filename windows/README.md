@@ -6,10 +6,12 @@ The Windows port of Murmur — push-to-talk dictation, on-device.
 > 165H, 32 GB RAM, Windows 11 build 26100, x64 — the full solution *including*
 > `Murmur.Platform.Windows` built at zero warnings with `-warnaserror`, the tests and
 > `--selftest` passed, `Murmur.HardwareCheck` proved the hook, the microphone and `SendInput`,
-> and on 29 Sep 2026 the owner dictated four Spanish passages (6.6 s to 79.4 s) that were
-> decoded and typed. Since then the app prefers **Parakeet Ultra** and types **phrase by phrase
-> while you speak** ([Live segments](#live-segments)); both are verified in CI and on a CI
-> runner, and neither has yet been tried by a person. See [Honesty](#honesty).
+> and on 29 Sep 2026 the owner dictated four Spanish passages (6.6 s to 79.4 s), on his
+> Core i9-11900K desktop, that were decoded and typed. Since then the app prefers **Parakeet
+> Ultra** and types **phrase by phrase while you speak** ([Live segments](#live-segments)). On
+> 16 Dec 2026 that build passed 149 tests, the build gate and all 15 self-test checks on the
+> desktop, and Ultra transcribed the test clips there. Neither Ultra nor live segments has yet
+> been tried by a person speaking. See [Honesty](#honesty).
 
 ---
 
@@ -149,10 +151,10 @@ projects, behind an interface.
 ```bash
 cd windows
 dotnet build Murmur.sln --no-incremental -warnaserror   # 0 warnings
-dotnet test  Murmur.sln                                 # 149 passed, 0 failed (CI)
+dotnet test  Murmur.sln                                 # 149 passed, 0 failed (CI and the owner's desktop)
 ```
 
-Then `Murmur.App --selftest` — 11 checks, and the only way to exercise the reflection-loaded
+Then `Murmur.App --selftest` — 15 checks, and the only way to exercise the reflection-loaded
 platform layer without a keyboard and a microphone.
 
 **On macOS or Linux** — use the solution filter. `Murmur.Platform.Windows` targets
@@ -338,13 +340,31 @@ The two that affect this code are both handled: culture-sensitive case-insensiti
 that are *not* fixable are simply avoided: ICU folds `ß` to `ss` and .NET does not, and
 .NET's `.` splits surrogate pairs. Neither is reachable from the patterns this code builds.
 
-**Verified with a person, on the ThinkPad.** On 29 Sep 2026 `%LOCALAPPDATA%\Murmur\murmur.log`
-recorded four spoken Spanish dictations — 6.6 s, 13.3 s, 25.6 s and 79.4 s — each decoded by
-Parakeet v3 and handed to `SendInput` with `injected=True`; the texts are in
-`transcripts.jsonl`. Real voice, real microphone, real injection: the link this section used to
-call missing.
+**Verified with a person, on the owner's desktop** (ASUS, Core i9-11900K, 64 GB RAM). On
+29 Sep 2026 `%LOCALAPPDATA%\Murmur\murmur.log` recorded four spoken Spanish dictations — 6.6 s,
+13.3 s, 25.6 s and 79.4 s — each decoded by Parakeet v3 and handed to `SendInput` with
+`injected=True`; the texts are in `transcripts.jsonl`. Real voice, real microphone, real
+injection: the link this section used to call missing. Earlier versions of this page said the
+ThinkPad; the log is on the desktop.
 
-**Verified in CI only.** Parakeet Ultra loads and transcribes on the pinned sherpa-onnx 1.13.5
+**Verified on the owner's desktop, 16 Dec 2026** — ASUS, Core i9-11900K (8 cores / 16 logical),
+64 GB RAM, Windows 11 build 26300, x64, .NET SDK 10.0.401, `main` with Parakeet Ultra, live
+segments and the crash journal:
+
+- `dotnet build Murmur.sln -warnaserror --no-incremental`: **0 warnings, 0 errors**.
+- `dotnet test Murmur.sln`: **149 passed, 0 failed** (52 dictionary, 75 core, 22 UI).
+- `tools/install-shortcut.ps1` published and installed the app to `%LOCALAPPDATA%\Murmur\app`.
+- The installed `Murmur.App.exe --selftest`: **all 15 checks ok**. These include "crash journal
+  recovers an unfinished dictation", and the model resolved as
+  `…\AppData\Local\Murmur\models\parakeet-ultra (Parakeet Ultra)`.
+- `Murmur.HardwareCheck model`: Ultra loads (3.9 s, 720 MB) and decodes. `bench`: Ultra and v3
+  both run at about 13–15× real time on the four test clips and transcribe all four correctly
+  ([numbers](../docs/PARAKEET-WINDOWS.md#ultra-vs-v3)).
+
+Before that date Smart App Control on this desktop blocked every locally built binary with
+`0x800711C7`. The owner turned it off on 16 Dec 2026.
+
+**Verified in CI.** Parakeet Ultra loads and transcribes on the pinned sherpa-onnx 1.13.5
 through the app's own transcriber, on a `windows-latest` runner (see
 [the model doc](../docs/PARAKEET-WINDOWS.md#ultra-vs-v3)). Live segments are covered by tests
 with fake audio: ordering, spacing, the tail, a queue at stop, a failed decode, held-key
@@ -352,7 +372,7 @@ deferral, `LiveTyping` off, the journal and its recovery, forced cuts.
 
 **Still unverified — it needs a person.** Live segments with a real voice in a real room:
 whether the pause thresholds cut where a listener would, and how phrase-by-phrase typing feels
-in a terminal. Ultra on the ThinkPad. Held-key deferral with a physical key. The OS
+in a terminal. Dictating with Ultra. Held-key deferral with a physical key. The OS
 microphone-privacy block, a device unplugged mid-capture, and recovery after a real crash.
 Acoustic loopback does not stand in for a voice: capture requests `Role.Communications`, whose
 echo cancellation removes the speaker's own signal (a peak of 0.011 against 0.163 for room noise
