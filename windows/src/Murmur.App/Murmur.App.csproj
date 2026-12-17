@@ -40,6 +40,7 @@
                       ReferenceOutputAssembly="false"
                       SkipGetTargetFrameworkProperties="true"
                       UndefineProperties="TargetFramework"
+                      GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishSingleFile;IncludeNativeLibrariesForSelfExtract"
                       Private="false" />
   </ItemGroup>
 
@@ -48,9 +49,13 @@
   <Target Name="PublishWindowsPlatformLayer"
           BeforeTargets="ComputeResolvedFilesToPublishList"
           Condition="'$([System.OperatingSystem]::IsWindows())' == 'true'">
+    <!-- Without the runtime identifier: `dotnet publish -r win-x64` would otherwise build
+         this into net10.0-windows\win-x64\ while the items below read net10.0-windows\,
+         and the app would ship whatever stale copy an earlier build left there. -->
     <MSBuild Projects="..\Murmur.Platform.Windows\Murmur.Platform.Windows.csproj"
              Targets="Build"
-             Properties="Configuration=$(Configuration)" />
+             Properties="Configuration=$(Configuration)"
+             RemoveProperties="RuntimeIdentifier;SelfContained;PublishSingleFile;IncludeNativeLibrariesForSelfExtract" />
     <ItemGroup>
       <_PlatformPublish Include="..\Murmur.Platform.Windows\bin\$(Configuration)\net10.0-windows\Murmur.Platform.Windows.dll" />
       <_PlatformPublish Include="..\Murmur.Platform.Windows\bin\$(Configuration)\net10.0-windows\NAudio*.dll" />
